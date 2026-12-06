@@ -12,13 +12,14 @@ app.commandLine.appendSwitch('disable-background-networking');
 app.commandLine.appendSwitch('disable-features', 'AsyncDns,DnsOverHttps');
 app.commandLine.appendSwitch('disable-webrtc');
 app.commandLine.appendSwitch('force-webrtc-ip-handling-policy', 'disable_non_proxied_udp');
-let helper, routeStatus = {ready:false, message:'در حال آماده‌سازی مسیر روتر…'};
+let helper, lastRouterError = '', routeStatus = {ready:false, message:'در حال آماده‌سازی مسیر روتر…'};
 function setRouteStatus(value) { routeStatus = value; if (win && !win.isDestroyed()) win.webContents.send('route-status', value); }
 async function startRouter() {
  if (process.platform !== 'win32') throw new Error('اتصال روتر فقط در ویندوز پشتیبانی می‌شود.');
  const exe = app.isPackaged ? path.join(process.resourcesPath,'family-router.exe') : path.join(__dirname,'router-bin','family-router.exe');
- const child = helper = spawn(exe, [], {windowsHide:true, stdio:['ignore','pipe','pipe']});
- let stderr = ''; child.stderr.on('data', b => { stderr = (stderr + b.toString()).slice(-3000); });
+ const child = helper = spawn(exe, [], {windowsHide:true, stdio:['pipe','pipe','pipe'], env:{...process.env, FAMILY_ROUTER_JOURNAL:path.join(app.getPath('userData'),'router-routes.log')}});
+ child.stdin.on('error',()=>{});
+ let stderr = ''; lastRouterError = ''; child.stderr.on('data', b => { stderr = (stderr + b.toString()).slice(-3000); lastRouterError = stderr.slice(-800); });
  const info = await new Promise((resolve,reject)=>{
    const lines=readline.createInterface({input:child.stdout});
    const timeout=setTimeout(()=>{child.kill();reject(new Error('زمان آماده‌سازی مسیر روتر تمام شد.'));},20000);
@@ -38,10 +39,18 @@ async function startRouter() {
 }
 let win, view, timer, state, file;
 let startingRouter = false;
+function stopHelper(child) {
+ if (!child || child.exitCode !== null || child.signalCode != null) return Promise.resolve();
+ return new Promise(resolve => {
+  const timer = setTimeout(() => { child.kill(); resolve(); }, 5000);
+  child.once('exit', () => { clearTimeout(timer); resolve(); });
+  if (child.stdin) child.stdin.end(); else { child.kill(); }
+ });
+}
 async function retryRouter() {
  if (startingRouter) return;
  startingRouter = true;
- const old = helper; helper = null; if (old) old.kill();
+ const old = helper; helper = null; await stopHelper(old);
  setRouteStatus({ready:false,message:'در حال آماده‌سازی مسیر روتر…'});
  try {
    await startRouter();
@@ -78,7 +87,7 @@ function open(input) {
   view.webContents.on('did-fail-load', (_, code, description, failedURL, isMainFrame) => {
    if (!isMainFrame || code === -3 || view !== created) return;
    home();
-   showPageError(`صفحه باز نشد (${description}, ${code}). DNS روتر، مسیر کارت فیزیکی یا محدودیت VPN را بررسی کنید؛ اتصال به VPN جایگزین نمی‌شود.`);
+   showPageError(`صفحه باز نشد (${description}, ${code}). ${lastRouterError || 'DNS روتر، مسیر کارت فیزیکی یا محدودیت VPN را بررسی کنید.'} اتصال به VPN جایگزین نمی‌شود.`);
   });
   view.webContents.on('page-title-updated', (_, title) => { const item = state.recent.find(x => x.url === view?.webContents.getURL()); if (item) { item.title=title; save(); send(); } });
  }
@@ -93,6 +102,9 @@ function record(url) {
  const current = view;
  timer = setTimeout(async()=> { if (!state.settings.screenshots || view !== current || current.webContents.getURL() !== url) return; try { const img = await current.webContents.capturePage(); if (view !== current || current.webContents.getURL() !== url) return; const data=img.resize({width:480}).toDataURL(); for (const list of [state.recent,state.pins]) { const item=list.find(x=>x.url===url); if(item) item.image=data; } save(); send(); } catch {} },30000);
 }
+const hasInstanceLock = typeof app.requestSingleInstanceLock !== 'function' || app.requestSingleInstanceLock();
+if (!hasInstanceLock) app.quit();
+else {
 app.whenReady().then(async ()=> {
  file=path.join(app.getPath('userData'),'browser.json'); try { state=JSON.parse(fs.readFileSync(file,'utf8')); } catch { state=structuredClone(defaults); }
  win=new BrowserWindow({width:1320,height:900,minWidth:760,minHeight:560,backgroundColor:'#f7f8fc',webPreferences:{preload:path.join(__dirname,'preload.js'),contextIsolation:true,nodeIntegration:false,sandbox:true}});
@@ -112,5 +124,6 @@ app.whenReady().then(async ()=> {
  ipcMain.on('settings',(_,value)=>{state.settings.screenshots=!!value;save();send();});
  ipcMain.on('clear',()=>{state.recent=[];save();send();});
 });
-app.on('before-quit',()=>{if(helper) helper.kill();});
+app.on('before-quit',()=>{if(helper?.stdin) helper.stdin.end();});
 app.on('window-all-closed',()=>app.quit());
+}

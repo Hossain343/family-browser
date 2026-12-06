@@ -8,7 +8,7 @@ test('search submitted during router startup is opened once proxy is ready', asy
  const originalLoad = Module._load;
  const ipc = new EventEmitter(); ipc.handle = () => {};
  const lines = new EventEmitter(), child = new EventEmitter();
- child.stdout = new EventEmitter(); child.stderr = new EventEmitter(); child.exitCode = null; child.kill = () => {};
+ child.stdout = new EventEmitter(); child.stdin = new EventEmitter(); child.stdin.end = () => {}; child.stderr = new EventEmitter(); child.exitCode = null; child.kill = () => {};
  const app = new EventEmitter();
  app.commandLine = {appendSwitch() {}}; app.whenReady = () => Promise.resolve();
  app.getPath = () => require('node:os').tmpdir(); app.quit = () => {};
