@@ -2,6 +2,8 @@ const { app, BrowserWindow, BrowserView, ipcMain, session } = require('electron'
 const path = require('path');
 const fs = require('fs');
 const { resolveInput } = require('./navigation');
+const { NavigationGate } = require('./navigation-gate');
+const navigationGate = new NavigationGate();
 const { spawn } = require('child_process');
 const readline = require('readline');
 // Disable connection paths Chromium could otherwise use outside its SOCKS proxy.
@@ -31,7 +33,7 @@ async function startRouter() {
  if (child !== helper || child.exitCode !== null) throw new Error('برنامه اتصال روتر متوقف شد.');
  browse.setPermissionRequestHandler((_wc,_permission,callback)=>callback(false));
  browse.setPermissionCheckHandler(()=>false);
- setRouteStatus({ready:true,message:`کارت فیزیکی: ${info.adapter} · ${info.ip} · روتر ${info.gateway}`});
+ setRouteStatus({ready:true,message:`کارت انتخاب شد: ${info.adapter} · ${info.ip} · روتر ${info.gateway} (اتصال اینترنت هنوز بررسی نشده)`});
  child.once('exit',()=>{if(child === helper) setRouteStatus({ready:false,message:'اتصال روتر متوقف شد؛ مرور مسدود است.'});});
 }
 let win, view, timer, state, file;
@@ -41,18 +43,30 @@ async function retryRouter() {
  startingRouter = true;
  const old = helper; helper = null; if (old) old.kill();
  setRouteStatus({ready:false,message:'در حال آماده‌سازی مسیر روتر…'});
- try { await startRouter(); } catch(err) { setRouteStatus({ready:false,message:'مسیر روتر آماده نشد: '+err.message}); }
- finally { startingRouter = false; }
+ try {
+   await startRouter();
+   startingRouter = false;
+   const pending = navigationGate.take();
+   if (pending) open(pending); else showPageError('');
+ } catch(err) {
+   setRouteStatus({ready:false,message:'مسیر روتر آماده نشد: '+err.message});
+   if (navigationGate.pending) showPageError('اتصال روتر آماده نشد. پس از بررسی خطای بالا، روی تلاش دوباره بزنید.');
+ } finally { startingRouter = false; }
 }
 function showPageError(message) { if (win && !win.isDestroyed()) win.webContents.send('page-error', message); }
 const defaults = { pins: [], recent: [], settings: { screenshots: true } };
 function save() { fs.writeFileSync(file, JSON.stringify(state)); }
 function send() { if (win && !win.isDestroyed()) win.webContents.send('state', state); }
 function layout() { if (!view || !win) return; const [w,h] = win.getContentSize(); view.setBounds({ x: 0, y: 133, width: w, height: Math.max(0,h-133) }); }
-function home() { clearTimeout(timer); if (view) { if (win.getBrowserViews().includes(view)) win.removeBrowserView(view); view.webContents.destroy(); view = null; } win.webContents.send('page', { home:true }); send(); }
+function home() { navigationGate.clear(); clearTimeout(timer); if (view) { if (win.getBrowserViews().includes(view)) win.removeBrowserView(view); view.webContents.destroy(); view = null; } win.webContents.send('page', { home:true }); send(); }
 function open(input) {
  const url = resolveInput(input); if (!url) return;
- if (!routeStatus.ready) { showPageError('مسیر روتر آماده نیست. وضعیت اتصال بالا را بررسی و دوباره تلاش کنید.'); return; }
+ if (!routeStatus.ready) {
+  navigationGate.defer(input);
+  showPageError(startingRouter ? 'در حال آماده‌سازی مسیر روتر؛ جستجوی شما پس از آماده‌شدن به‌صورت خودکار باز می‌شود.' : 'اتصال روتر آماده نیست. روی «تلاش دوباره» بزنید؛ درخواست شما نگه داشته شده است.');
+  return;
+ }
+ navigationGate.clear();
  showPageError('در حال باز کردن صفحه از مسیر روتر…');
  if (!view) {
   view = new BrowserView({ webPreferences: { nodeIntegration:false, contextIsolation:true, sandbox:true, partition:'persist:browsing' } });
