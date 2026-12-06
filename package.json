@@ -25,6 +25,12 @@
       "index.html",
       "style.css",
       "navigation.js"
+    ],
+    "extraResources": [
+      {
+        "from": "router-bin/family-router.exe",
+        "to": "family-router.exe"
+      }
     ]
   }
 }

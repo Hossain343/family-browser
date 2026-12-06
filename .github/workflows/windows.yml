@@ -12,6 +12,16 @@ jobs:
         with:
           node-version: 22
           cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Test and build router helper
+        shell: pwsh
+        run: |
+          cargo test --manifest-path router-helper/Cargo.toml
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo build --release --manifest-path router-helper/Cargo.toml
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          New-Item -ItemType Directory -Force router-bin | Out-Null
+          Copy-Item router-helper/target/release/family-router.exe router-bin/
       - run: npm ci
       - run: npm test
       - name: Package Windows installer

@@ -2,14 +2,44 @@ const { app, BrowserWindow, BrowserView, ipcMain, session } = require('electron'
 const path = require('path');
 const fs = require('fs');
 const { resolveInput } = require('./navigation');
+const { spawn } = require('child_process');
+const readline = require('readline');
+// Disable connection paths Chromium could otherwise use outside its SOCKS proxy.
+app.commandLine.appendSwitch('disable-quic');
+app.commandLine.appendSwitch('disable-background-networking');
+app.commandLine.appendSwitch('disable-features', 'AsyncDns,DnsOverHttps');
+app.commandLine.appendSwitch('disable-webrtc');
+app.commandLine.appendSwitch('force-webrtc-ip-handling-policy', 'disable_non_proxied_udp');
+let helper, routeStatus = {ready:false, message:'در حال آماده‌سازی مسیر روتر…'};
+function setRouteStatus(value) { routeStatus = value; if (win && !win.isDestroyed()) win.webContents.send('route-status', value); }
+async function startRouter() {
+ if (process.platform !== 'win32') throw new Error('اتصال روتر فقط در ویندوز پشتیبانی می‌شود.');
+ const exe = app.isPackaged ? path.join(process.resourcesPath,'family-router.exe') : path.join(__dirname,'router-bin','family-router.exe');
+ helper = spawn(exe, [], {windowsHide:true, stdio:['ignore','pipe','pipe']});
+ let stderr = ''; helper.stderr.on('data', b => { stderr = (stderr + b.toString()).slice(-3000); });
+ const info = await new Promise((resolve,reject)=>{
+   const lines=readline.createInterface({input:helper.stdout});
+   const timeout=setTimeout(()=>{helper.kill();reject(new Error('زمان آماده‌سازی مسیر روتر تمام شد.'));},20000);
+   helper.once('error',err=>{clearTimeout(timeout);reject(err)});
+   helper.once('exit',()=>{clearTimeout(timeout);reject(new Error(stderr || 'برنامه اتصال روتر اجرا نشد.'));});
+   lines.once('line',line=>{clearTimeout(timeout);try{resolve(JSON.parse(line))}catch(e){reject(e)}});
+ });
+ if (!Number.isInteger(info.port) || info.port < 1 || info.port > 65535) throw new Error('پاسخ نامعتبر از برنامه اتصال روتر');
+ const browse = session.fromPartition('persist:browsing');
+ await browse.setProxy({mode:'fixed_servers',proxyRules:`socks5://127.0.0.1:${info.port}`,proxyBypassRules:'<-loopback>'});
+ browse.setPermissionRequestHandler((_wc,_permission,callback)=>callback(false));
+ browse.setPermissionCheckHandler(()=>false);
+ setRouteStatus({ready:true,message:`کارت فیزیکی: ${info.adapter} · ${info.ip} · روتر ${info.gateway}`});
+ helper.once('exit',()=>setRouteStatus({ready:false,message:'اتصال روتر متوقف شد؛ مرور مسدود است.'}));
+}
 let win, view, timer, state, file;
 const defaults = { pins: [], recent: [], settings: { screenshots: true } };
 function save() { fs.writeFileSync(file, JSON.stringify(state)); }
 function send() { if (win && !win.isDestroyed()) win.webContents.send('state', state); }
-function layout() { if (!view || !win) return; const [w,h] = win.getContentSize(); view.setBounds({ x: 0, y: 104, width: w, height: Math.max(0,h-104) }); }
+function layout() { if (!view || !win) return; const [w,h] = win.getContentSize(); view.setBounds({ x: 0, y: 133, width: w, height: Math.max(0,h-133) }); }
 function home() { clearTimeout(timer); if (view) { win.removeBrowserView(view); view.webContents.destroy(); view = null; } win.webContents.send('page', { home:true }); send(); }
 function open(input) {
- const url = resolveInput(input); if (!url) return;
+ const url = resolveInput(input); if (!url || !routeStatus.ready) return;
  if (!view) {
   view = new BrowserView({ webPreferences: { nodeIntegration:false, contextIsolation:true, sandbox:true, partition:'persist:browsing' } });
   win.setBrowserView(view); layout();
@@ -29,11 +59,13 @@ function record(url) {
  const current = view;
  timer = setTimeout(async()=> { if (!state.settings.screenshots || view !== current || current.webContents.getURL() !== url) return; try { const img = await current.webContents.capturePage(); if (view !== current || current.webContents.getURL() !== url) return; const data=img.resize({width:480}).toDataURL(); for (const list of [state.recent,state.pins]) { const item=list.find(x=>x.url===url); if(item) item.image=data; } save(); send(); } catch {} },30000);
 }
-app.whenReady().then(()=> {
+app.whenReady().then(async ()=> {
  file=path.join(app.getPath('userData'),'browser.json'); try { state=JSON.parse(fs.readFileSync(file,'utf8')); } catch { state=structuredClone(defaults); }
  win=new BrowserWindow({width:1320,height:900,minWidth:760,minHeight:560,backgroundColor:'#f7f8fc',webPreferences:{preload:path.join(__dirname,'preload.js'),contextIsolation:true,nodeIntegration:false,sandbox:true}});
  win.loadFile('index.html'); win.on('resize',layout); win.on('closed',()=>{clearTimeout(timer); win=null;});
  ipcMain.handle('get-state',()=>state);
+ ipcMain.handle('get-route-status',()=>routeStatus);
+ startRouter().catch(err=>setRouteStatus({ready:false,message:'مسیر روتر آماده نشد: '+err.message}));
  ipcMain.on('open',(_,value)=>{if(typeof value==='string') open(value)});
  ipcMain.on('home',()=>home());
  ipcMain.on('back',()=>{if(view?.webContents.canGoBack()) view.webContents.goBack()});
@@ -45,4 +77,5 @@ app.whenReady().then(()=> {
  ipcMain.on('settings',(_,value)=>{state.settings.screenshots=!!value;save();send();});
  ipcMain.on('clear',()=>{state.recent=[];save();send();});
 });
+app.on('before-quit',()=>{if(helper) helper.kill();});
 app.on('window-all-closed',()=>app.quit());

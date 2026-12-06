@@ -5,3 +5,6 @@ function render(s){state=s;drawList('#pins',s.pins,'pins');drawList('#recent',s.
 window.browser.getState().then(render);window.browser.onState(render);window.browser.onPage(p=>{current=p.url||'';$('#address').value=current;$('#home-page').hidden=!p.home});
 $('#address-form').onsubmit=e=>{e.preventDefault();send('open',$('#address').value)};$('#search-form').onsubmit=e=>{e.preventDefault();send('open',$('#search').value)};for(const id of ['home','back','forward','reload']) $('#'+id).onclick=()=>send(id);
 $('#pin-current').onclick=()=>{if(current)send('pin',current)};$('#settings').onclick=()=>{$('#dialog').showModal()};$('#close').onclick=()=>$('#dialog').close();$('#screenshots').onchange=e=>send('settings',e.target.checked);$('#clear').onclick=()=>{if(confirm('تاریخچه پاک شود؟'))send('clear')};$('#add').onclick=()=>{const url=prompt('آدرس سایت را وارد کنید');if(url)send('open',url)};
+
+function showRouteStatus(v){ const el=$('#route-status'); el.textContent=v.message; el.className=v.ready?'ready':'error'; }
+window.browser.getRouteStatus().then(showRouteStatus); window.browser.onRouteStatus(showRouteStatus);
