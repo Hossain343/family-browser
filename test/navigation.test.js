@@ -1,0 +1,2 @@
+const {test}=require('node:test');const assert=require('node:assert/strict');const {resolveInput}=require('../navigation');
+test('addresses and searches',()=>{assert.equal(resolveInput('example.com/a'),'https://example.com/a');assert.equal(resolveInput('hello world'),'https://www.google.com/search?q=hello%20world');assert.equal(resolveInput(''),null);assert.equal(resolveInput('javascript:alert(1)'),'https://www.google.com/search?q=javascript%3Aalert(1)')});

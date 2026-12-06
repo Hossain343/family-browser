@@ -1,0 +1,2 @@
+const { contextBridge, ipcRenderer }=require('electron');
+contextBridge.exposeInMainWorld('browser', { getState:()=>ipcRenderer.invoke('get-state'), onState:fn=>ipcRenderer.on('state',(_,v)=>fn(v)), onPage:fn=>ipcRenderer.on('page',(_,v)=>fn(v)), send:(action,...args)=>{if(['open','home','back','forward','reload','pin','remove','rename','settings','clear'].includes(action)) ipcRenderer.send(action,...args)} });
