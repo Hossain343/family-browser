@@ -20,6 +20,7 @@ async function run() {
   win.show(); win.focus(); win.webContents.focus();
   await win.webContents.executeJavaScript(`document.querySelector('#search').value = 'enter search'; document.querySelector('#search').focus()`);
   win.webContents.sendInputEvent({type: 'keyDown', keyCode: 'Enter'});
+  win.webContents.sendInputEvent({type: 'char', keyCode: '\r'});
   win.webContents.sendInputEvent({type: 'keyUp', keyCode: 'Enter'});
   await waitFor(2);
   await win.webContents.executeJavaScript(`document.querySelector('#address').value = 'example.com'; document.querySelector('#address-form').requestSubmit()`);
