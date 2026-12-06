@@ -11,3 +11,9 @@ The home page stores browsing history, pins, and page screenshots locally. A scr
 ## Build
 
 On Windows with Rust stable and Node.js 22: `cargo test --manifest-path router-helper/Cargo.toml`, `cargo build --release --manifest-path router-helper/Cargo.toml`, copy `router-helper/target/release/family-router.exe` to `router-bin/family-router.exe`, then `npm ci`, `npm test`, and `npm run dist`. The Windows GitHub Actions workflow performs these steps and uploads the installer artifact. The helper source is adapted from the `vpnshare-rs.zip` supplied by the user; no license was included in that archive.
+
+## Updating an existing installation
+
+Close Family Browser, download and extract the newer Windows artifact, then run the new `Family Browser Setup` executable. It uses the same app ID and per-user NSIS install as 0.1.0, so it installs over the existing version; do not uninstall first. Your local profile (history, pins, settings and screenshots) is kept separately in Electron's user-data directory. This is an installer-based upgrade, not automatic in-app updating; the application does not yet check for or download updates. Back up important profile data before upgrading.
+
+If a page cannot load, the home screen displays the Chromium error rather than silently leaving a blank page. Check the router status and use the retry button after connecting Wi-Fi/Ethernet or changing the VPN. Physical-adapter detection alone does not prove internet connectivity. An unavailable router DNS, filtered destination, VPN firewall or removed physical route can prevent search. The app deliberately does not fall back to the system/VPN path. When reporting an issue, share the displayed error and adapter status; these may include local IP addresses.

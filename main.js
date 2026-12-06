@@ -15,31 +15,45 @@ function setRouteStatus(value) { routeStatus = value; if (win && !win.isDestroye
 async function startRouter() {
  if (process.platform !== 'win32') throw new Error('اتصال روتر فقط در ویندوز پشتیبانی می‌شود.');
  const exe = app.isPackaged ? path.join(process.resourcesPath,'family-router.exe') : path.join(__dirname,'router-bin','family-router.exe');
- helper = spawn(exe, [], {windowsHide:true, stdio:['ignore','pipe','pipe']});
- let stderr = ''; helper.stderr.on('data', b => { stderr = (stderr + b.toString()).slice(-3000); });
+ const child = helper = spawn(exe, [], {windowsHide:true, stdio:['ignore','pipe','pipe']});
+ let stderr = ''; child.stderr.on('data', b => { stderr = (stderr + b.toString()).slice(-3000); });
  const info = await new Promise((resolve,reject)=>{
-   const lines=readline.createInterface({input:helper.stdout});
-   const timeout=setTimeout(()=>{helper.kill();reject(new Error('زمان آماده‌سازی مسیر روتر تمام شد.'));},20000);
-   helper.once('error',err=>{clearTimeout(timeout);reject(err)});
-   helper.once('exit',()=>{clearTimeout(timeout);reject(new Error(stderr || 'برنامه اتصال روتر اجرا نشد.'));});
+   const lines=readline.createInterface({input:child.stdout});
+   const timeout=setTimeout(()=>{child.kill();reject(new Error('زمان آماده‌سازی مسیر روتر تمام شد.'));},20000);
+   child.once('error',err=>{clearTimeout(timeout);reject(err)});
+   child.once('exit',()=>{clearTimeout(timeout);reject(new Error(stderr || 'برنامه اتصال روتر اجرا نشد.'));});
    lines.once('line',line=>{clearTimeout(timeout);try{resolve(JSON.parse(line))}catch(e){reject(e)}});
  });
+ if (child !== helper || child.exitCode !== null) throw new Error('برنامه اتصال روتر متوقف شد.');
  if (!Number.isInteger(info.port) || info.port < 1 || info.port > 65535) throw new Error('پاسخ نامعتبر از برنامه اتصال روتر');
  const browse = session.fromPartition('persist:browsing');
  await browse.setProxy({mode:'fixed_servers',proxyRules:`socks5://127.0.0.1:${info.port}`,proxyBypassRules:'<-loopback>'});
+ if (child !== helper || child.exitCode !== null) throw new Error('برنامه اتصال روتر متوقف شد.');
  browse.setPermissionRequestHandler((_wc,_permission,callback)=>callback(false));
  browse.setPermissionCheckHandler(()=>false);
  setRouteStatus({ready:true,message:`کارت فیزیکی: ${info.adapter} · ${info.ip} · روتر ${info.gateway}`});
- helper.once('exit',()=>setRouteStatus({ready:false,message:'اتصال روتر متوقف شد؛ مرور مسدود است.'}));
+ child.once('exit',()=>{if(child === helper) setRouteStatus({ready:false,message:'اتصال روتر متوقف شد؛ مرور مسدود است.'});});
 }
 let win, view, timer, state, file;
+let startingRouter = false;
+async function retryRouter() {
+ if (startingRouter) return;
+ startingRouter = true;
+ const old = helper; helper = null; if (old) old.kill();
+ setRouteStatus({ready:false,message:'در حال آماده‌سازی مسیر روتر…'});
+ try { await startRouter(); } catch(err) { setRouteStatus({ready:false,message:'مسیر روتر آماده نشد: '+err.message}); }
+ finally { startingRouter = false; }
+}
+function showPageError(message) { if (win && !win.isDestroyed()) win.webContents.send('page-error', message); }
 const defaults = { pins: [], recent: [], settings: { screenshots: true } };
 function save() { fs.writeFileSync(file, JSON.stringify(state)); }
 function send() { if (win && !win.isDestroyed()) win.webContents.send('state', state); }
 function layout() { if (!view || !win) return; const [w,h] = win.getContentSize(); view.setBounds({ x: 0, y: 133, width: w, height: Math.max(0,h-133) }); }
 function home() { clearTimeout(timer); if (view) { win.removeBrowserView(view); view.webContents.destroy(); view = null; } win.webContents.send('page', { home:true }); send(); }
 function open(input) {
- const url = resolveInput(input); if (!url || !routeStatus.ready) return;
+ const url = resolveInput(input); if (!url) return;
+ if (!routeStatus.ready) { showPageError('مسیر روتر آماده نیست. وضعیت اتصال بالا را بررسی و دوباره تلاش کنید.'); return; }
+ showPageError('');
  if (!view) {
   view = new BrowserView({ webPreferences: { nodeIntegration:false, contextIsolation:true, sandbox:true, partition:'persist:browsing' } });
   win.setBrowserView(view); layout();
@@ -47,6 +61,12 @@ function open(input) {
   view.webContents.on('will-navigate', (event, target) => { if (!/^https?:/i.test(target)) event.preventDefault(); });
   view.webContents.on('did-navigate', (_, target) => record(target));
   view.webContents.on('did-navigate-in-page', (_, target, isMain) => { if (isMain) record(target); });
+  const created = view;
+  view.webContents.on('did-fail-load', (_, code, description, failedURL, isMainFrame) => {
+   if (!isMainFrame || code === -3 || view !== created) return;
+   home();
+   showPageError(`صفحه باز نشد (${description}, ${code}). DNS روتر، مسیر کارت فیزیکی یا محدودیت VPN را بررسی کنید؛ اتصال به VPN جایگزین نمی‌شود.`);
+  });
   view.webContents.on('page-title-updated', (_, title) => { const item = state.recent.find(x => x.url === view?.webContents.getURL()); if (item) { item.title=title; save(); send(); } });
  }
  view.webContents.loadURL(url).catch(()=>{});
@@ -65,7 +85,8 @@ app.whenReady().then(async ()=> {
  win.loadFile('index.html'); win.on('resize',layout); win.on('closed',()=>{clearTimeout(timer); win=null;});
  ipcMain.handle('get-state',()=>state);
  ipcMain.handle('get-route-status',()=>routeStatus);
- startRouter().catch(err=>setRouteStatus({ready:false,message:'مسیر روتر آماده نشد: '+err.message}));
+ retryRouter();
+ ipcMain.on('retry-router',()=>retryRouter());
  ipcMain.on('open',(_,value)=>{if(typeof value==='string') open(value)});
  ipcMain.on('home',()=>home());
  ipcMain.on('back',()=>{if(view?.webContents.canGoBack()) view.webContents.goBack()});

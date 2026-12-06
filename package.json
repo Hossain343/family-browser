@@ -1,6 +1,6 @@
 {
   "name": "family-browser",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "A private, visual home for browsing",
   "main": "main.js",
   "scripts": {
@@ -31,6 +31,9 @@
         "from": "router-bin/family-router.exe",
         "to": "family-router.exe"
       }
-    ]
+    ],
+    "nsis": {
+      "deleteAppDataOnUninstall": false
+    }
   }
 }
