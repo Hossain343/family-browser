@@ -17,6 +17,7 @@ async function run() {
   if (bridge !== 'object') throw new Error('Preload bridge unavailable');
   await win.webContents.executeJavaScript(`document.querySelector('#search').value = 'button search'; document.querySelector('#search-form button').click()`);
   await waitFor(1);
+  win.show(); win.focus(); win.webContents.focus();
   await win.webContents.executeJavaScript(`document.querySelector('#search').value = 'enter search'; document.querySelector('#search').focus()`);
   win.webContents.sendInputEvent({type: 'keyDown', keyCode: 'Enter'});
   win.webContents.sendInputEvent({type: 'keyUp', keyCode: 'Enter'});
