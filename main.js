@@ -49,17 +49,16 @@ const defaults = { pins: [], recent: [], settings: { screenshots: true } };
 function save() { fs.writeFileSync(file, JSON.stringify(state)); }
 function send() { if (win && !win.isDestroyed()) win.webContents.send('state', state); }
 function layout() { if (!view || !win) return; const [w,h] = win.getContentSize(); view.setBounds({ x: 0, y: 133, width: w, height: Math.max(0,h-133) }); }
-function home() { clearTimeout(timer); if (view) { win.removeBrowserView(view); view.webContents.destroy(); view = null; } win.webContents.send('page', { home:true }); send(); }
+function home() { clearTimeout(timer); if (view) { if (win.getBrowserViews().includes(view)) win.removeBrowserView(view); view.webContents.destroy(); view = null; } win.webContents.send('page', { home:true }); send(); }
 function open(input) {
  const url = resolveInput(input); if (!url) return;
  if (!routeStatus.ready) { showPageError('مسیر روتر آماده نیست. وضعیت اتصال بالا را بررسی و دوباره تلاش کنید.'); return; }
- showPageError('');
+ showPageError('در حال باز کردن صفحه از مسیر روتر…');
  if (!view) {
   view = new BrowserView({ webPreferences: { nodeIntegration:false, contextIsolation:true, sandbox:true, partition:'persist:browsing' } });
-  win.setBrowserView(view); layout();
   view.webContents.setWindowOpenHandler(({url}) => { if (/^https?:/i.test(url)) open(url); return {action:'deny'}; });
   view.webContents.on('will-navigate', (event, target) => { if (!/^https?:/i.test(target)) event.preventDefault(); });
-  view.webContents.on('did-navigate', (_, target) => record(target));
+  view.webContents.on('did-navigate', (_, target) => { if (view && !win.isDestroyed()) { win.setBrowserView(view); layout(); showPageError(''); record(target); } });
   view.webContents.on('did-navigate-in-page', (_, target, isMain) => { if (isMain) record(target); });
   const created = view;
   view.webContents.on('did-fail-load', (_, code, description, failedURL, isMainFrame) => {
@@ -69,7 +68,8 @@ function open(input) {
   });
   view.webContents.on('page-title-updated', (_, title) => { const item = state.recent.find(x => x.url === view?.webContents.getURL()); if (item) { item.title=title; save(); send(); } });
  }
- view.webContents.loadURL(url).catch(()=>{});
+ const loadingView = view;
+ loadingView.webContents.loadURL(url).catch(err=>{ if (err.code !== 'ERR_ABORTED' && view === loadingView) { home(); showPageError('باز کردن صفحه ناموفق بود: '+err.message); } });
 }
 function record(url) {
  if (!/^https?:/i.test(url)) return;

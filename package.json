@@ -1,12 +1,13 @@
 {
   "name": "family-browser",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "A private, visual home for browsing",
   "main": "main.js",
   "scripts": {
     "start": "electron .",
     "test": "node --test",
-    "dist": "electron-builder --win nsis --publish never"
+    "dist": "electron-builder --win nsis --publish never",
+    "test:ui": "electron scripts/electron-smoke.cjs"
   },
   "devDependencies": {
     "electron": "^33.4.11",

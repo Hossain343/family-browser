@@ -31,6 +31,8 @@ jobs:
           Copy-Item router-helper/target/release/family-router.exe router-bin/
       - run: npm ci
       - run: npm test
+      - name: Test search buttons in Electron
+        run: npm run test:ui
       - name: Package Windows installer
         shell: pwsh
         run: |
