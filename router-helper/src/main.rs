@@ -2,7 +2,7 @@
 #![allow(dead_code, unused_macros, unused_variables, unused_assignments)]
 macro_rules! log_info { ($($arg:tt)*) => { eprintln!($($arg)*) }; }
 macro_rules! log_warn { ($($arg:tt)*) => { eprintln!($($arg)*) }; }
-macro_rules! log_trace { ($($arg:tt)*) => { }; }
+macro_rules! log_trace { ($($arg:tt)*) => { () }; }
 mod net;
 mod dns;
 mod util {
