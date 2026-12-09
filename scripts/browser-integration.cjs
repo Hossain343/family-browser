@@ -55,7 +55,12 @@ async function waitFor(fn, label) {
  await waitFor(async()=> {try {return (await view.webContents.executeJavaScript('document.body && document.body.innerText')).includes('ROUTED PAGE CONTENT');} catch {return false;}}, 'page content');
  if (observedHost !== 'example.test' || !observedPath.startsWith('GET /hello ')) throw Error(`Wrong proxy request: ${observedHost} ${observedPath}`);
  const bar = await window.webContents.executeJavaScript('document.querySelector("#address-form").getBoundingClientRect().height > 0');
- if (!bar || view.getBounds().y < 104) throw Error('Toolbar not visible above site');
+ if (!bar || view.getBounds().y !== 78) throw Error('Toolbar not visible above site');
+ // Simulate the site's Fullscreen API with a user gesture, then exit it.
+ await view.webContents.executeJavaScript(`document.documentElement.requestFullscreen()`, true);
+ await waitFor(()=>window.isFullScreen() && view.getBounds().y === 0,'video fullscreen');
+ await view.webContents.executeJavaScript(`document.exitFullscreen()`);
+ await waitFor(()=>!window.isFullScreen() && view.getBounds().y === 78,'exit fullscreen');
  await window.webContents.executeJavaScript(`document.querySelector('#settings').click()`);
  await waitFor(async()=>window.webContents.executeJavaScript(`document.querySelector('#dialog').open`),'settings opened');
  if (window.getBrowserViews().length !== 0) throw Error('Page view obscures settings');
