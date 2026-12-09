@@ -1,0 +1,44 @@
+{
+  "name": "family-browser",
+  "version": "0.2.1",
+  "description": "A private, visual home for browsing",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test",
+    "dist": "electron-builder --win nsis --publish never",
+    "test:ui": "electron scripts/electron-smoke.cjs",
+    "test:integration": "electron scripts/browser-integration.cjs"
+  },
+  "devDependencies": {
+    "electron": "^33.4.11",
+    "electron-builder": "^25.1.8"
+  },
+  "build": {
+    "appId": "com.familybrowser.app",
+    "productName": "Family Browser",
+    "win": {
+      "target": "nsis"
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "renderer.js",
+      "index.html",
+      "style.css",
+      "navigation.js",
+      "navigation-gate.js",
+      "ip-test.js",
+      "browser-errors.js"
+    ],
+    "extraResources": [
+      {
+        "from": "router-bin/family-router.exe",
+        "to": "family-router.exe"
+      }
+    ],
+    "nsis": {
+      "deleteAppDataOnUninstall": false
+    }
+  }
+}
