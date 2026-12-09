@@ -41,6 +41,7 @@ async function startRouter() {
 }
 let win, view, timer, state, file, failedUrl = '';
 let navigationId = 0;
+let settingsView = null;
 let startingRouter = false;
 function stopHelper(child) {
  if (!child || child.exitCode !== null || child.signalCode != null) return Promise.resolve();
@@ -74,7 +75,7 @@ function save() {
 }
 function send() { if (win && !win.isDestroyed()) win.webContents.send('state', state); }
 function layout() { if (!view || !win) return; const [w,h] = win.getContentSize(); view.setBounds({ x: 0, y: 133, width: w, height: Math.max(0,h-133) }); }
-function home() { navigationId++; navigationGate.clear(); clearTimeout(timer); if (view) { if (win.getBrowserViews().includes(view)) win.removeBrowserView(view); view.webContents.destroy(); view = null; } win.webContents.send('page', { home:true }); send(); }
+function home() { settingsView = null; navigationId++; navigationGate.clear(); clearTimeout(timer); if (view) { if (win.getBrowserViews().includes(view)) win.removeBrowserView(view); view.webContents.destroy(); view = null; } win.webContents.send('page', { home:true }); send(); }
 function open(input) {
  const url = resolveInput(input); if (!url) return;
  if (!routeStatus.ready) {
@@ -123,6 +124,20 @@ app.whenReady().then(async ()=> {
  win.loadFile(path.join(__dirname,'index.html')); win.on('resize',layout); win.on('closed',()=>{clearTimeout(timer); win=null;});
  ipcMain.handle('get-state',()=>state);
  ipcMain.handle('get-route-status',()=>routeStatus);
+ ipcMain.handle('show-settings', event => {
+  if (!win || event.sender !== win.webContents) throw new Error('unauthorized');
+  if (view && win.getBrowserViews().includes(view)) {
+   settingsView = view;
+   win.removeBrowserView(view);
+  }
+ });
+ ipcMain.on('hide-settings', event => {
+  if (!win || event.sender !== win.webContents) return;
+  if (settingsView && view === settingsView && !view.webContents.isDestroyed()) {
+   win.setBrowserView(view); layout();
+  }
+  settingsView = null;
+ });
  ipcMain.handle('test-ip',async (event)=>{
   if (event.sender !== win.webContents) throw new Error('unauthorized');
   const sys = session.fromPartition('ip-test-system');

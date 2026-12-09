@@ -6,6 +6,7 @@ const messages = [];
 async function run() {
   ipcMain.handle('get-state', () => ({pins: [], recent: [], settings: {screenshots: true}}));
   ipcMain.handle('get-route-status', () => ({ready: false, message: 'test'}));
+  ipcMain.handle('show-settings', () => {});
   ipcMain.on('open', (_event, value) => messages.push(value));
   win = new BrowserWindow({show: false, webPreferences: {
     preload: path.join(__dirname, '..', 'preload.js'), sandbox: true, contextIsolation: true, nodeIntegration: false

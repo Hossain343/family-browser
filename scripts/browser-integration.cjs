@@ -56,6 +56,12 @@ async function waitFor(fn, label) {
  if (observedHost !== 'example.test' || !observedPath.startsWith('GET /hello ')) throw Error(`Wrong proxy request: ${observedHost} ${observedPath}`);
  const bar = await window.webContents.executeJavaScript('document.querySelector("#address-form").getBoundingClientRect().height > 0');
  if (!bar || view.getBounds().y < 104) throw Error('Toolbar not visible above site');
+ await window.webContents.executeJavaScript(`document.querySelector('#settings').click()`);
+ await waitFor(async()=>window.webContents.executeJavaScript(`document.querySelector('#dialog').open`),'settings opened');
+ if (window.getBrowserViews().length !== 0) throw Error('Page view obscures settings');
+ await window.webContents.executeJavaScript(`document.querySelector('#close').click()`);
+ await waitFor(()=>window.getBrowserViews().includes(view),'same page restored');
+ if (!((await view.webContents.executeJavaScript('document.body.innerText')).includes('ROUTED PAGE CONTENT'))) throw Error('Opening settings lost the page');
  await window.webContents.executeJavaScript(`document.querySelector('#address').value='http://unavailable.test/'; document.querySelector('#address-form').requestSubmit()`);
  await waitFor(async()=>{try{return await window.webContents.executeJavaScript(`!document.querySelector('#page-error-box').hidden && !document.querySelector('#retry-page').hidden`)}catch{return false;}},'visible network error and retry');
  const errorText=await window.webContents.executeJavaScript(`document.querySelector('#page-error').textContent`);
