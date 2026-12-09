@@ -110,7 +110,7 @@ else {
 app.whenReady().then(async ()=> {
  file=path.join(app.getPath('userData'),'browser.json'); try { state=JSON.parse(fs.readFileSync(file,'utf8')); } catch { state=structuredClone(defaults); }
  win=new BrowserWindow({autoHideMenuBar:true,width:1320,height:900,minWidth:760,minHeight:560,backgroundColor:'#f7f8fc',webPreferences:{preload:path.join(__dirname,'preload.js'),contextIsolation:true,nodeIntegration:false,sandbox:true}});
- win.loadFile('index.html'); win.on('resize',layout); win.on('closed',()=>{clearTimeout(timer); win=null;});
+ win.loadFile(path.join(__dirname,'index.html')); win.on('resize',layout); win.on('closed',()=>{clearTimeout(timer); win=null;});
  ipcMain.handle('get-state',()=>state);
  ipcMain.handle('get-route-status',()=>routeStatus);
  retryRouter();
