@@ -17,3 +17,6 @@ $('#test-ip').onclick=async()=>{
  try {const r=await window.browser.testIp(); output.textContent='مسیر سیستم (VPN احتمالی): '+(r.system.ip || 'خطا: '+r.system.error)+' | مسیر روتر: '+(r.router.ip || 'خطا: '+r.router.error)+' — نتیجه به‌تنهایی تضمین مسیر نیست.';}
  catch(e){output.textContent='خطا در تست: '+e.message;} finally {button.disabled=false;}
 };
+
+function renderTabs(tabs){const root=$('#tabs');root.replaceChildren();for(const tab of tabs){const item=node('div','tab'+(tab.active?' active':''));item.setAttribute('role','tab');item.setAttribute('aria-selected',String(tab.active));const select=node('button','tab-select',tab.title);select.title=tab.title;select.onclick=()=>send('switch-tab',tab.id);const close=node('button','tab-close','×');close.title='بستن زبانه';close.setAttribute('aria-label','بستن '+tab.title);close.onclick=()=>send('close-tab',tab.id);item.append(select,close);root.append(item)}}
+window.browser.onTabs(renderTabs);window.browser.getTabs().then(renderTabs);$('#new-tab').onclick=()=>send('new-tab');
