@@ -17,3 +17,12 @@
 #address-form input{min-width:0}
 .address-icon{width:20px;height:20px;flex:none;color:#8a8fa3}
 @media (prefers-reduced-motion:reduce){.toolbar button,#address-form{transition:none}.toolbar button:hover{transform:none}}
+
+/* A quieter new-tab page: search first, with pinned sites close by. */
+.intro{padding:38px 0 26px}
+#search-form{max-width:660px;border-radius:28px;padding:6px 7px;box-shadow:0 6px 26px #40327612}
+#search-form:focus-within{border-color:#c6b8fa;box-shadow:0 0 0 4px #ede9ff}
+#search-form button{border-radius:22px;padding:12px 20px}
+.section-head{margin-bottom:16px}
+.section-head h2{margin:0;font-size:18px}
+@media(max-width:800px){.intro{padding:30px 0 22px}}
