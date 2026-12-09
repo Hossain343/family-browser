@@ -3,6 +3,7 @@ const path = require('path');
 const fs = require('fs');
 const { resolveInput } = require('./navigation');
 const { NavigationGate } = require('./navigation-gate');
+const { testPaths } = require('./ip-test');
 const navigationGate = new NavigationGate();
 const { spawn } = require('child_process');
 const readline = require('readline');
@@ -17,7 +18,7 @@ function setRouteStatus(value) { routeStatus = value; if (win && !win.isDestroye
 async function startRouter() {
  if (process.platform !== 'win32') throw new Error('اتصال روتر فقط در ویندوز پشتیبانی می‌شود.');
  const exe = app.isPackaged ? path.join(process.resourcesPath,'family-router.exe') : path.join(__dirname,'router-bin','family-router.exe');
- const child = helper = spawn(exe, [], {windowsHide:true, stdio:['pipe','pipe','pipe'], env:{...process.env, FAMILY_ROUTER_JOURNAL:path.join(app.getPath('userData'),'router-routes.log')}});
+ const child = helper = spawn(exe, [], {windowsHide:true, stdio:['pipe','pipe','pipe'], env:{...process.env, FAMILY_ROUTER_JOURNAL:path.join(app.getPath('userData'),'vpnshare-reference-routes.log')}});
  child.stdin.on('error',()=>{});
  let stderr = ''; lastRouterError = ''; child.stderr.on('data', b => { stderr = (stderr + b.toString()).slice(-3000); lastRouterError = stderr.slice(-800); });
  const info = await new Promise((resolve,reject)=>{
@@ -113,6 +114,12 @@ app.whenReady().then(async ()=> {
  win.loadFile(path.join(__dirname,'index.html')); win.on('resize',layout); win.on('closed',()=>{clearTimeout(timer); win=null;});
  ipcMain.handle('get-state',()=>state);
  ipcMain.handle('get-route-status',()=>routeStatus);
+ ipcMain.handle('test-ip',async (event)=>{
+  if (event.sender !== win.webContents) throw new Error('unauthorized');
+  const sys = session.fromPartition('ip-test-system');
+  await sys.setProxy({mode:'system'});
+  return testPaths(sys,session.fromPartition('persist:browsing'),routeStatus.ready);
+ });
  retryRouter();
  ipcMain.on('retry-router',()=>retryRouter());
  ipcMain.on('open',(_,value)=>{if(typeof value==='string') open(value)});

@@ -1,9 +1,10 @@
 //! Windows networking glue: finding the real (physical) network card and the modem, sockets that
 //! are forced out of that card even while a VPN owns the default route, firewall rules, browser.
+use std::collections::HashSet;
 use std::io;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 use tokio::net::{TcpSocket, TcpStream, UdpSocket};
 
@@ -194,64 +195,110 @@ fn force_udp(_sock: &std::net::UdpSocket, _index: u32) -> io::Result<()> {
 
 const MAX_HOST_ROUTES: usize = 1500;
 
-#[derive(Clone, Copy, Debug)]
-struct OwnedRoute { ip: Ipv4Addr, gateway: Ipv4Addr, index: u32 }
-static ROUTE_LOG: OnceLock<PathBuf> = OnceLock::new();
+fn routes() -> &'static Mutex<HashSet<Ipv4Addr>> {
+    static R: OnceLock<Mutex<HashSet<Ipv4Addr>>> = OnceLock::new();
+    R.get_or_init(|| Mutex::new(HashSet::new()))
+}
+
 fn route_lock() -> &'static tokio::sync::Mutex<()> {
     static L: OnceLock<tokio::sync::Mutex<()>> = OnceLock::new();
     L.get_or_init(|| tokio::sync::Mutex::new(()))
 }
-pub fn init_route_log(path: PathBuf) { let _ = ROUTE_LOG.set(path); }
-pub fn is_unreachable(e: &io::Error) -> bool { matches!(e.raw_os_error(), Some(10051) | Some(10065)) }
-fn parse_owned_routes(text: &str) -> Result<Vec<OwnedRoute>, String> {
-    text.lines().filter(|line| !line.trim().is_empty()).map(|line| {
-        let p: Vec<_> = line.split_whitespace().collect();
-        if p.len() != 3 { return Err("invalid route journal".into()); }
-        Ok(OwnedRoute {ip: p[0].parse().map_err(|_| "bad destination")?,
-            gateway: p[1].parse().map_err(|_| "bad gateway")?,
-            index: p[2].parse().map_err(|_| "bad interface")?})
-    }).collect()
+
+static ROUTE_LOG: OnceLock<PathBuf> = OnceLock::new();
+
+pub fn init_route_log(path: PathBuf) {
+    let _ = ROUTE_LOG.set(path);
 }
-fn read_journal(path: &Path) -> Result<Vec<OwnedRoute>, String> {
-    match std::fs::read_to_string(path) {
-        Ok(s) => parse_owned_routes(&s),
-        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(vec![]),
-        Err(e) => Err(format!("cannot read route journal: {}", e)),
-    }
+
+fn already_routed(ip: Ipv4Addr) -> bool {
+    routes().lock().unwrap_or_else(|e| e.into_inner()).contains(&ip)
 }
-fn delete_route(r: OwnedRoute) -> Result<(), String> {
-    let out = hidden_command("route").args(["delete", &r.ip.to_string(), "mask", "255.255.255.255", &r.gateway.to_string(), "if", &r.index.to_string()]).output().map_err(|e| e.to_string())?;
-    if out.status.success() { Ok(()) } else { Err(format!("route cleanup failed for {}: {} {}", r.ip, String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr))) }
+
+/// WSAENETUNREACH / WSAEHOSTUNREACH
+pub fn is_unreachable(e: &io::Error) -> bool {
+    matches!(e.raw_os_error(), Some(10051) | Some(10065))
 }
-/// Retain the journal if cleanup fails; never delete routes by destination alone.
-pub fn cleanup_stale_routes(path: &Path) -> Result<(), String> {
-    let records = read_journal(path)?;
-    for r in records { delete_route(r)?; }
-    match std::fs::remove_file(path) { Ok(()) => Ok(()), Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()), Err(e) => Err(e.to_string()) }
-}
-pub fn cleanup_host_routes() -> Result<(), String> {
-    let path = ROUTE_LOG.get().ok_or("route journal unavailable")?;
-    cleanup_stale_routes(path)
-}
+
 pub async fn ensure_host_route(nic: &NicInfo, ip: Ipv4Addr) -> Result<(), String> {
-    let gateway = nic.gateway.ok_or("router address is unknown")?;
+    let gw = nic.gateway.ok_or_else(|| "the modem address is unknown".to_string())?;
     let _guard = route_lock().lock().await;
-    let path = ROUTE_LOG.get().ok_or("route journal unavailable")?;
-    let records = read_journal(path)?;
-    if records.iter().any(|r| r.ip == ip) { return Ok(()); }
-    if records.len() >= MAX_HOST_ROUTES { return Err("host route limit reached".into()); }
-    // Verify that the journal can be opened before changing the system routing table.
-    use std::io::Write;
-    let mut journal = std::fs::OpenOptions::new().create(true).append(true).open(path).map_err(|e| format!("cannot open route journal: {}", e))?;
-    let r = OwnedRoute {ip, gateway, index: nic.index};
-    let out = hidden_command("route").args(["add", &ip.to_string(), "mask", "255.255.255.255", &gateway.to_string(), "metric", "1", "if", &nic.index.to_string()]).output().map_err(|e| e.to_string())?;
-    if !out.status.success() { return Err(format!("adding a router host route failed (Administrator may be required): {} {}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr))); }
-    if let Err(e) = writeln!(journal, "{} {} {}", ip, gateway, nic.index).and_then(|_| journal.sync_all()) {
-        let rollback = delete_route(r);
-        return Err(format!("route journal failed: {}; rollback: {:?}", e, rollback));
+    if already_routed(ip) {
+        return Ok(());
     }
-    log_info!("added host route {} via {} on interface {}", ip, gateway, nic.index);
+    let count = routes().lock().unwrap_or_else(|e| e.into_inner()).len();
+    if count >= MAX_HOST_ROUTES {
+        return Err(format!("{} host routes were already added; not adding more", MAX_HOST_ROUTES));
+    }
+    let (ip_s, gw_s, idx_s) = (ip.to_string(), gw.to_string(), nic.index.to_string());
+    let out = tokio::task::spawn_blocking(move || {
+        hidden_command("route")
+            .args(["add", &ip_s, "mask", "255.255.255.255", &gw_s, "metric", "1", "if", &idx_s])
+            .output()
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(|e| format!("cannot run 'route add': {}", e))?;
+    if !out.status.success() {
+        let text = format!("{} {}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+        let text = text.trim().to_string();
+        let hint = if text.to_ascii_lowercase().contains("elevation") {
+            " (run the program as Administrator)"
+        } else {
+            ""
+        };
+        return Err(format!("'route add {}' failed: {}{}", ip, text, hint));
+    }
+    routes().lock().unwrap_or_else(|e| e.into_inner()).insert(ip);
+    if let Some(p) = ROUTE_LOG.get() {
+        use std::io::Write;
+        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(p) {
+            let _ = writeln!(f, "{}", ip);
+        }
+    }
+    log_info!(
+        "added a host route {} via the modem {} on {} (the VPN had hidden the default route of the modem card)",
+        ip, gw, nic.name
+    );
     Ok(())
+}
+
+fn delete_route(ip: Ipv4Addr) {
+    let _ = hidden_command("route")
+        .args(["delete", &ip.to_string(), "mask", "255.255.255.255"])
+        .output();
+}
+
+/// Remove every host route this run added. Returns how many.
+pub fn cleanup_host_routes() -> usize {
+    let list: Vec<Ipv4Addr> = {
+        let mut g = routes().lock().unwrap_or_else(|e| e.into_inner());
+        g.drain().collect()
+    };
+    for ip in &list {
+        delete_route(*ip);
+    }
+    if let Some(p) = ROUTE_LOG.get() {
+        let _ = std::fs::remove_file(p);
+    }
+    list.len()
+}
+
+/// Remove routes a previous run (crash, closed window) left behind.
+pub fn cleanup_stale_routes(path: &Path) -> usize {
+    let text = match std::fs::read_to_string(path) {
+        Ok(t) => t,
+        Err(_) => return 0,
+    };
+    let mut n = 0;
+    for line in text.lines() {
+        if let Ok(ip) = line.trim().parse::<Ipv4Addr>() {
+            delete_route(ip);
+            n += 1;
+        }
+    }
+    let _ = std::fs::remove_file(path);
+    n
 }
 
 /// Gateway of the real card as the routing table says right now (None = no usable default route on it).
@@ -351,11 +398,25 @@ async fn connect_with_fallback(nic: &NicInfo, ip: IpAddr, port: u16) -> io::Resu
     match connect_once(nic, ip, port).await {
         Ok(s) => Ok(s),
         Err(e) if is_unreachable(&e) => {
-            let v4 = match ip { IpAddr::V4(v) => v, IpAddr::V6(_) => return Err(nic_ctx(nic,e)) };
-            ensure_host_route(nic,v4).await.map_err(|msg| io::Error::new(e.kind(), format!("{}; {}", e, msg)))?;
-            connect_once(nic,ip,port).await.map_err(|e| nic_ctx(nic,e))
+            let v4 = match ip {
+                IpAddr::V4(v) => v,
+                IpAddr::V6(_) => return Err(nic_ctx(nic, e)),
+            };
+            if already_routed(v4) {
+                return Err(nic_ctx(nic, e));
+            }
+            match ensure_host_route(nic, v4).await {
+                Ok(()) => connect_once(nic, ip, port).await.map_err(|e2| nic_ctx(nic, e2)),
+                Err(msg) => {
+                    let kind = e.kind();
+                    Err(io::Error::new(
+                        kind,
+                        format!("{} - and adding a route through the modem failed: {}", nic_ctx(nic, e), msg),
+                    ))
+                }
+            }
         }
-        Err(e) => Err(nic_ctx(nic,e)),
+        Err(e) => Err(nic_ctx(nic, e)),
     }
 }
 
@@ -462,9 +523,15 @@ fn detect_nic_blocking(manual_ip: &str, manual_gw: &str) -> Result<NicInfo, Stri
         Ok(o) => ps_error = format!("powershell exited with {}", o.status),
         Err(e) => ps_error = format!("cannot run powershell: {}", e),
     }
-    // The original falls back to the default routing table, which may be a VPN.
-    // Refuse to select an unverified adapter instead.
-    Err(format!("physical-adapter detection failed: {}", ps_error))
+    log_warn!("physical-adapter detection failed ({}); falling back to the routing table", ps_error);
+
+    // 2) routing table only (cannot tell physical from virtual: set nic_ip if this picks wrong)
+    let text = run_route_print()?;
+    let (ip, gw) = parse_route_print_any(&text)
+        .ok_or_else(|| "no default route found; connect to the modem or set nic_ip in Settings".to_string())?;
+    let index = ifindex_for_ip(ip).ok_or_else(|| format!("no adapter owns {}", ip))?;
+    log_warn!("using {} from the routing table; if a VPN adapter was picked, set nic_ip in Settings", ip);
+    Ok(NicInfo { name: "from routing table".into(), ip, index, gateway: gw_override.or(Some(gw)) })
 }
 
 #[cfg(not(windows))]
@@ -540,19 +607,5 @@ mod tests {
         assert_eq!(l[0].1.name, "B");
         assert!(parse_nic_json("[]").unwrap().is_empty());
         assert!(parse_nic_json("garbage").is_err());
-    }
-}
-
-#[cfg(test)]
-mod route_journal_tests {
-    use super::*;
-    #[test]
-    fn parses_exact_route_identity() {
-        let routes = parse_owned_routes("198.51.100.1 192.0.2.1 17\n").unwrap();
-        assert_eq!(routes.len(), 1);
-        assert_eq!(routes[0].index, 17);
-        assert_eq!(routes[0].gateway.to_string(), "192.0.2.1");
-        assert!(parse_owned_routes("198.51.100.1\n").is_err());
-        assert!(parse_owned_routes("198.51.100.1 192.0.2.1 invalid\n").is_err());
     }
 }

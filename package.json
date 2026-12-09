@@ -1,6 +1,6 @@
 {
   "name": "family-browser",
-  "version": "0.1.5",
+  "version": "0.1.6",
   "description": "A private, visual home for browsing",
   "main": "main.js",
   "scripts": {
@@ -27,7 +27,8 @@
       "index.html",
       "style.css",
       "navigation.js",
-      "navigation-gate.js"
+      "navigation-gate.js",
+      "ip-test.js"
     ],
     "extraResources": [
       {

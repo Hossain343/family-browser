@@ -5,15 +5,7 @@ macro_rules! log_warn { ($($arg:tt)*) => { eprintln!($($arg)*) }; }
 macro_rules! log_trace { ($($arg:tt)*) => { () }; }
 mod net;
 mod dns;
-mod util {
-    pub fn random_u16() -> u16 {
-        use std::hash::{BuildHasher, Hasher};
-        let s = std::collections::hash_map::RandomState::new();
-        let mut h = s.build_hasher();
-        h.write_u128(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos());
-        h.finish() as u16
-    }
-}
+mod util;
 use std::{io, net::{IpAddr, Ipv4Addr}, sync::Arc};
 use tokio::{io::{AsyncReadExt, AsyncWriteExt}, net::{TcpListener, TcpStream}};
 
@@ -46,9 +38,12 @@ async fn main() -> io::Result<()> {
     if !cfg!(windows) { return Err(io::Error::new(io::ErrorKind::Unsupported,"router helper requires Windows")); }
     let journal=std::env::var_os("FAMILY_ROUTER_JOURNAL").ok_or_else(||io::Error::new(io::ErrorKind::InvalidInput,"route journal path missing"))?;
     let journal=std::path::PathBuf::from(journal);
-    net::cleanup_stale_routes(&journal).map_err(|e|io::Error::new(io::ErrorKind::Other,e))?;
+    net::cleanup_stale_routes(&journal);
     net::init_route_log(journal);
     let nic=Arc::new(net::detect_nic("auto","auto").await.map_err(|e|io::Error::new(io::ErrorKind::NotFound,e))?);
+    // The reference falls back to the routing table when physical detection fails.
+    // This may select a VPN adapter, so the browser refuses that fallback.
+    if nic.name == "from routing table" { return Err(io::Error::new(io::ErrorKind::NotFound,"physical network adapter could not be verified")); }
     if nic.gateway.is_none() { return Err(io::Error::new(io::ErrorKind::NotFound,"physical adapter has no router")); }
     let listener=TcpListener::bind((Ipv4Addr::LOCALHOST,0)).await?;
     println!("{}", serde_json::json!({"port":listener.local_addr()?.port(),"adapter":nic.name,"ip":nic.ip.to_string(),"gateway":nic.gateway.unwrap().to_string()}));
@@ -74,6 +69,6 @@ async fn main() -> io::Result<()> {
         }
     }
     tasks.abort_all(); while tasks.join_next().await.is_some() {}
-    net::cleanup_host_routes().map_err(|e|io::Error::new(io::ErrorKind::Other,e))?;
+    net::cleanup_host_routes();
     Ok(())
 }

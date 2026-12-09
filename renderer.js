@@ -10,3 +10,9 @@ function showRouteStatus(v){ const el=$('#route-status'); el.textContent=v.messa
 window.browser.getRouteStatus().then(showRouteStatus); window.browser.onRouteStatus(showRouteStatus);
 
 $('#retry-router').onclick=()=>send('retry-router'); window.browser.onPageError(message=>{const el=$('#page-error'); el.textContent=message; el.hidden=!message;});
+
+$('#test-ip').onclick=async()=>{
+ const button=$('#test-ip'), output=$('#ip-result'); button.disabled=true; output.textContent='در حال بررسی…';
+ try {const r=await window.browser.testIp(); output.textContent='مسیر سیستم (VPN احتمالی): '+(r.system.ip || 'خطا: '+r.system.error)+' | مسیر روتر: '+(r.router.ip || 'خطا: '+r.router.error)+' — نتیجه به‌تنهایی تضمین مسیر نیست.';}
+ catch(e){output.textContent='خطا در تست: '+e.message;} finally {button.disabled=false;}
+};
