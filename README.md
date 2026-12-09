@@ -21,3 +21,7 @@ If a page cannot load, the home screen displays the Chromium error rather than s
 ## IP test
 
 The settings button sends two HTTPS requests to api.ipify.org (the operator sees the two observed IP addresses). The system session uses the Windows proxy configuration and can be a VPN or a normal route; the browser session uses the router SOCKS bridge. It reports errors independently. Existing /32 routes are system-wide and may affect the system test, even though it runs first. A different or matching address alone does not prove complete network isolation. This differs from the reference program's HTTP probes and VPN upstream/PAC handling.
+
+## Browser engine and updates
+
+The app embeds Electron's Chromium engine (it is not the Google Chrome application). Version 0.2.2 updates Electron and the Windows packaging tool; existing persistent browsing data is intended to remain in place, but upgrading a real installed profile and site logins have not been verified. The automated browser test uses a local test SOCKS server, not the real router or VPN. Electron's BrowserView API is deprecated and will need migration to WebContentsView in a future release. Keep Electron and packaging dependencies updated and review npm audit findings; build-tool advisories can remain even when the installed application has no production npm dependencies.
