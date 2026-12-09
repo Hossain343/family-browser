@@ -79,9 +79,10 @@ function open(input) {
  showPageError('در حال باز کردن صفحه از مسیر روتر…');
  if (!view) {
   view = new BrowserView({ webPreferences: { nodeIntegration:false, contextIsolation:true, sandbox:true, partition:'persist:browsing' } });
+  win.setBrowserView(view); layout();
   view.webContents.setWindowOpenHandler(({url}) => { if (/^https?:/i.test(url)) open(url); return {action:'deny'}; });
   view.webContents.on('will-navigate', (event, target) => { if (!/^https?:/i.test(target)) event.preventDefault(); });
-  view.webContents.on('did-navigate', (_, target) => { if (view && !win.isDestroyed()) { win.setBrowserView(view); layout(); showPageError(''); record(target); } });
+  view.webContents.on('did-navigate', (_, target) => { if (view && !win.isDestroyed()) { showPageError(''); record(target); } });
   view.webContents.on('did-navigate-in-page', (_, target, isMain) => { if (isMain) record(target); });
   const created = view;
   view.webContents.on('did-fail-load', (_, code, description, failedURL, isMainFrame) => {
@@ -92,6 +93,7 @@ function open(input) {
   view.webContents.on('page-title-updated', (_, title) => { const item = state.recent.find(x => x.url === view?.webContents.getURL()); if (item) { item.title=title; save(); send(); } });
  }
  const loadingView = view;
+ win.webContents.send('page', {home:false, url});
  loadingView.webContents.loadURL(url).catch(err=>{ if (err.code !== 'ERR_ABORTED' && view === loadingView) { home(); showPageError('باز کردن صفحه ناموفق بود: '+err.message); } });
 }
 function record(url) {
@@ -107,7 +109,7 @@ if (!hasInstanceLock) app.quit();
 else {
 app.whenReady().then(async ()=> {
  file=path.join(app.getPath('userData'),'browser.json'); try { state=JSON.parse(fs.readFileSync(file,'utf8')); } catch { state=structuredClone(defaults); }
- win=new BrowserWindow({width:1320,height:900,minWidth:760,minHeight:560,backgroundColor:'#f7f8fc',webPreferences:{preload:path.join(__dirname,'preload.js'),contextIsolation:true,nodeIntegration:false,sandbox:true}});
+ win=new BrowserWindow({autoHideMenuBar:true,width:1320,height:900,minWidth:760,minHeight:560,backgroundColor:'#f7f8fc',webPreferences:{preload:path.join(__dirname,'preload.js'),contextIsolation:true,nodeIntegration:false,sandbox:true}});
  win.loadFile('index.html'); win.on('resize',layout); win.on('closed',()=>{clearTimeout(timer); win=null;});
  ipcMain.handle('get-state',()=>state);
  ipcMain.handle('get-route-status',()=>routeStatus);
