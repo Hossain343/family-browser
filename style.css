@@ -3,3 +3,17 @@
 #route-status{background:#fff1ec;color:#9b5141;padding:7px 32px;font-size:11px;text-align:center}#route-status.ready{background:#edf9f3;color:#318065}
 
 #route-bar{height:29px;display:flex;align-items:center;justify-content:center;background:#fff1ec;gap:12px}#route-status{padding:0;background:transparent}#route-status.ready{background:transparent}#retry-router{border:0;background:transparent;color:#7252ca;font-size:11px;cursor:pointer}#page-error{max-width:660px;margin:0 auto 20px;padding:14px;border-radius:12px;background:#fff1ec;color:#984938;line-height:1.8}
+
+/* Larger, consistent navigation controls with clear interactive states. */
+.toolbar{gap:5px}
+.toolbar button{display:grid;place-items:center;flex:0 0 44px;width:44px;height:44px;border-radius:12px;color:#626981;transition:background .18s ease,color .18s ease,transform .18s ease}
+.toolbar button:hover{background:#f0edff;color:#7053d4;transform:translateY(-1px)}
+.toolbar button:active{transform:translateY(0) scale(.96)}
+.toolbar button:focus-visible,#address-form:focus-within{outline:2px solid #987ef0;outline-offset:2px}
+.toolbar-icon{width:23px;height:23px;display:block}
+#settings .toolbar-icon{width:24px;height:24px}
+#address-form{height:44px;margin:0 6px;border-radius:12px;background:#f5f5fa;min-width:0;transition:border-color .18s ease,box-shadow .18s ease}
+#address-form:focus-within{border-color:#c6b8fa;box-shadow:0 0 0 4px #ede9ff}
+#address-form input{min-width:0}
+.address-icon{width:20px;height:20px;flex:none;color:#8a8fa3}
+@media (prefers-reduced-motion:reduce){.toolbar button,#address-form{transition:none}.toolbar button:hover{transform:none}}
