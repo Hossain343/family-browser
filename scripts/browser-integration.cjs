@@ -21,7 +21,9 @@ const proxy = net.createServer(socket => {
       const typ = buffer[3], n = typ === 3 ? 1 + buffer[4] : typ === 1 ? 4 : 16;
       if (buffer.length < 4+n+2) return;
       observedHost = typ === 3 ? buffer.subarray(5,5+buffer[4]).toString() : 'unexpected-ip';
-      buffer = buffer.subarray(4+n+2); socket.write(Buffer.from([5,0,0,1,0,0,0,0,0,0])); stage = 2;
+      buffer = buffer.subarray(4+n+2);
+      if (observedHost === 'unavailable.test') { socket.end(Buffer.from([5,4,0,1,0,0,0,0,0,0])); stage=3; return; }
+      socket.write(Buffer.from([5,0,0,1,0,0,0,0,0,0])); stage = 2;
     }
     if (stage === 2 && buffer.includes(Buffer.from('\r\n\r\n'))) {
       observedPath = buffer.toString().split('\r\n')[0];
@@ -54,6 +56,10 @@ async function waitFor(fn, label) {
  if (observedHost !== 'example.test' || !observedPath.startsWith('GET /hello ')) throw Error(`Wrong proxy request: ${observedHost} ${observedPath}`);
  const bar = await window.webContents.executeJavaScript('document.querySelector("#address-form").getBoundingClientRect().height > 0');
  if (!bar || view.getBounds().y < 104) throw Error('Toolbar not visible above site');
- console.log('BrowserView rendered the proxy-served website below the toolbar');
+ await window.webContents.executeJavaScript(`document.querySelector('#address').value='http://unavailable.test/'; document.querySelector('#address-form').requestSubmit()`);
+ await waitFor(async()=>{try{return await window.webContents.executeJavaScript(`!document.querySelector('#page-error-box').hidden && !document.querySelector('#retry-page').hidden`)}catch{return false;}},'visible network error and retry');
+ const errorText=await window.webContents.executeJavaScript(`document.querySelector('#page-error').textContent`);
+ if (/10061|router TCP connection failed/.test(errorText)) throw Error('stale helper log exposed as page failure');
+ console.log('BrowserView rendered a proxied page, preserved toolbar and showed a retryable error');
  for(const s of sockets) s.destroy(); proxy.close(); app.exit(0);
 })().catch(err=>{console.error(err); for(const s of sockets) s.destroy(); proxy.close(); app.exit(1);});

@@ -4,6 +4,7 @@ const fs = require('fs');
 const { resolveInput } = require('./navigation');
 const { NavigationGate } = require('./navigation-gate');
 const { testPaths } = require('./ip-test');
+const { describeLoadError } = require('./browser-errors');
 const navigationGate = new NavigationGate();
 const { spawn } = require('child_process');
 const readline = require('readline');
@@ -13,14 +14,14 @@ app.commandLine.appendSwitch('disable-background-networking');
 app.commandLine.appendSwitch('disable-features', 'AsyncDns,DnsOverHttps');
 app.commandLine.appendSwitch('disable-webrtc');
 app.commandLine.appendSwitch('force-webrtc-ip-handling-policy', 'disable_non_proxied_udp');
-let helper, lastRouterError = '', routeStatus = {ready:false, message:'در حال آماده‌سازی مسیر روتر…'};
+let helper, routeStatus = {ready:false, message:'در حال آماده‌سازی مسیر روتر…'};
 function setRouteStatus(value) { routeStatus = value; if (win && !win.isDestroyed()) win.webContents.send('route-status', value); }
 async function startRouter() {
  if (process.platform !== 'win32') throw new Error('اتصال روتر فقط در ویندوز پشتیبانی می‌شود.');
  const exe = app.isPackaged ? path.join(process.resourcesPath,'family-router.exe') : path.join(__dirname,'router-bin','family-router.exe');
  const child = helper = spawn(exe, [], {windowsHide:true, stdio:['pipe','pipe','pipe'], env:{...process.env, FAMILY_ROUTER_JOURNAL:path.join(app.getPath('userData'),'vpnshare-reference-routes.log')}});
  child.stdin.on('error',()=>{});
- let stderr = ''; lastRouterError = ''; child.stderr.on('data', b => { stderr = (stderr + b.toString()).slice(-3000); lastRouterError = stderr.slice(-800); });
+ let stderr = ''; child.stderr.on('data', b => { stderr = (stderr + b.toString()).slice(-3000); });
  const info = await new Promise((resolve,reject)=>{
    const lines=readline.createInterface({input:child.stdout});
    const timeout=setTimeout(()=>{child.kill();reject(new Error('زمان آماده‌سازی مسیر روتر تمام شد.'));},20000);
@@ -38,7 +39,8 @@ async function startRouter() {
  setRouteStatus({ready:true,message:`کارت انتخاب شد: ${info.adapter} · ${info.ip} · روتر ${info.gateway} (اتصال اینترنت هنوز بررسی نشده)`});
  child.once('exit',()=>{if(child === helper) setRouteStatus({ready:false,message:'اتصال روتر متوقف شد؛ مرور مسدود است.'});});
 }
-let win, view, timer, state, file;
+let win, view, timer, state, file, failedUrl = '';
+let navigationId = 0;
 let startingRouter = false;
 function stopHelper(child) {
  if (!child || child.exitCode !== null || child.signalCode != null) return Promise.resolve();
@@ -63,12 +65,16 @@ async function retryRouter() {
    if (navigationGate.pending) showPageError('اتصال روتر آماده نشد. پس از بررسی خطای بالا، روی تلاش دوباره بزنید.');
  } finally { startingRouter = false; }
 }
-function showPageError(message) { if (win && !win.isDestroyed()) win.webContents.send('page-error', message); }
+function showPageError(message) { if (win && !win.isDestroyed()) win.webContents.send('page-error', message, !!failedUrl); }
 const defaults = { pins: [], recent: [], settings: { screenshots: true } };
-function save() { fs.writeFileSync(file, JSON.stringify(state)); }
+function save() {
+ const tmp = file + '.tmp';
+ try { fs.writeFileSync(tmp, JSON.stringify(state)); fs.renameSync(tmp, file); }
+ catch (err) { console.error('Failed to save browser data:', err); try { fs.unlinkSync(tmp); } catch {} }
+}
 function send() { if (win && !win.isDestroyed()) win.webContents.send('state', state); }
 function layout() { if (!view || !win) return; const [w,h] = win.getContentSize(); view.setBounds({ x: 0, y: 133, width: w, height: Math.max(0,h-133) }); }
-function home() { navigationGate.clear(); clearTimeout(timer); if (view) { if (win.getBrowserViews().includes(view)) win.removeBrowserView(view); view.webContents.destroy(); view = null; } win.webContents.send('page', { home:true }); send(); }
+function home() { navigationId++; navigationGate.clear(); clearTimeout(timer); if (view) { if (win.getBrowserViews().includes(view)) win.removeBrowserView(view); view.webContents.destroy(); view = null; } win.webContents.send('page', { home:true }); send(); }
 function open(input) {
  const url = resolveInput(input); if (!url) return;
  if (!routeStatus.ready) {
@@ -77,6 +83,8 @@ function open(input) {
   return;
  }
  navigationGate.clear();
+ failedUrl = ''; clearTimeout(timer);
+ const loadId = ++navigationId;
  showPageError('در حال باز کردن صفحه از مسیر روتر…');
  if (!view) {
   view = new BrowserView({ webPreferences: { nodeIntegration:false, contextIsolation:true, sandbox:true, partition:'persist:browsing' } });
@@ -88,14 +96,15 @@ function open(input) {
   const created = view;
   view.webContents.on('did-fail-load', (_, code, description, failedURL, isMainFrame) => {
    if (!isMainFrame || code === -3 || view !== created) return;
-   home();
-   showPageError(`صفحه باز نشد (${description}, ${code}). ${lastRouterError || 'DNS روتر، مسیر کارت فیزیکی یا محدودیت VPN را بررسی کنید.'} اتصال به VPN جایگزین نمی‌شود.`);
+   const retryUrl = /^https?:/i.test(failedURL) ? failedURL : '';
+   home(); failedUrl = retryUrl;
+   showPageError(describeLoadError(code, description));
   });
   view.webContents.on('page-title-updated', (_, title) => { const item = state.recent.find(x => x.url === view?.webContents.getURL()); if (item) { item.title=title; save(); send(); } });
  }
  const loadingView = view;
  win.webContents.send('page', {home:false, url});
- loadingView.webContents.loadURL(url).catch(err=>{ if (err.code !== 'ERR_ABORTED' && view === loadingView) { home(); showPageError('باز کردن صفحه ناموفق بود: '+err.message); } });
+ loadingView.webContents.loadURL(url).catch(err=>{ if (err.code !== 'ERR_ABORTED' && view === loadingView && navigationId === loadId) { home(); failedUrl = url; showPageError(describeLoadError(err.errno, err.code)); } });
 }
 function record(url) {
  if (!/^https?:/i.test(url)) return;
@@ -122,11 +131,12 @@ app.whenReady().then(async ()=> {
  });
  retryRouter();
  ipcMain.on('retry-router',()=>retryRouter());
+ ipcMain.on('retry-page',()=>{if(failedUrl) open(failedUrl)});
  ipcMain.on('open',(_,value)=>{if(typeof value==='string') open(value)});
- ipcMain.on('home',()=>home());
+ ipcMain.on('home',()=>{failedUrl=''; home(); showPageError('');});
  ipcMain.on('back',()=>{if(view?.webContents.canGoBack()) view.webContents.goBack()});
  ipcMain.on('forward',()=>{if(view?.webContents.canGoForward()) view.webContents.goForward()});
- ipcMain.on('reload',()=>view?.webContents.reload());
+ ipcMain.on('reload',()=>{ if(view) view.webContents.reload(); else if(failedUrl) open(failedUrl); });
  ipcMain.on('pin',(_,url)=>{const item=state.recent.find(x=>x.url===url); if(item && !state.pins.some(x=>x.url===url)) state.pins.push({...item}); save(); send();});
  ipcMain.on('remove',(_,kind,url)=>{if(['pins','recent'].includes(kind)){state[kind]=state[kind].filter(x=>x.url!==url); save(); send();}});
  ipcMain.on('rename',(_,url,title)=>{const item=state.pins.find(x=>x.url===url); if(item && typeof title==='string' && title.trim()){item.title=title.trim().slice(0,100);save();send();}});

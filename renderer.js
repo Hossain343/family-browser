@@ -9,7 +9,8 @@ $('#pin-current').onclick=()=>{if(current)send('pin',current)};$('#settings').on
 function showRouteStatus(v){ const el=$('#route-status'); el.textContent=v.message; el.className=v.ready?'ready':'error'; }
 window.browser.getRouteStatus().then(showRouteStatus); window.browser.onRouteStatus(showRouteStatus);
 
-$('#retry-router').onclick=()=>send('retry-router'); window.browser.onPageError(message=>{const el=$('#page-error'); el.textContent=message; el.hidden=!message;});
+$('#retry-router').onclick=()=>send('retry-router'); window.browser.onPageError((message,retry)=>{ $('#page-error').textContent=message; $('#page-error-box').hidden=!message; $('#retry-page').hidden=!retry; });
+$('#retry-page').onclick=()=>send('retry-page');
 
 $('#test-ip').onclick=async()=>{
  const button=$('#test-ip'), output=$('#ip-result'); button.disabled=true; output.textContent='در حال بررسی…';
