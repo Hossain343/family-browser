@@ -34,14 +34,17 @@ async function startRouter() {
  const browse = session.fromPartition('persist:browsing');
  await browse.setProxy({mode:'fixed_servers',proxyRules:`socks5://127.0.0.1:${info.port}`,proxyBypassRules:'<-loopback>'});
  if (child !== helper || child.exitCode !== null) throw new Error('برنامه اتصال روتر متوقف شد.');
- browse.setPermissionRequestHandler((_wc,_permission,callback)=>callback(false));
- browse.setPermissionCheckHandler(()=>false);
+ // Fullscreen is allowed only for the currently displayed web page. Other
+ // permissions (camera, microphone, notifications, etc.) remain denied.
+ browse.setPermissionRequestHandler((wc,permission,callback)=>callback(permission === 'fullscreen' && !!view && wc === view.webContents));
+ browse.setPermissionCheckHandler((wc,permission)=>permission === 'fullscreen' && !!view && wc === view.webContents);
  setRouteStatus({ready:true,message:`کارت انتخاب شد: ${info.adapter} · ${info.ip} · روتر ${info.gateway} (اتصال اینترنت هنوز بررسی نشده)`});
  child.once('exit',()=>{if(child === helper) setRouteStatus({ready:false,message:'اتصال روتر متوقف شد؛ مرور مسدود است.'});});
 }
 let win, view, timer, state, file, failedUrl = '';
 let navigationId = 0;
 let settingsView = null;
+let htmlFullscreen = false, wasWindowFullscreen = false;
 let startingRouter = false;
 function stopHelper(child) {
  if (!child || child.exitCode !== null || child.signalCode != null) return Promise.resolve();
@@ -74,8 +77,9 @@ function save() {
  catch (err) { console.error('Failed to save browser data:', err); try { fs.unlinkSync(tmp); } catch {} }
 }
 function send() { if (win && !win.isDestroyed()) win.webContents.send('state', state); }
-function layout() { if (!view || !win) return; const [w,h] = win.getContentSize(); view.setBounds({ x: 0, y: 133, width: w, height: Math.max(0,h-133) }); }
-function home() { settingsView = null; navigationId++; navigationGate.clear(); clearTimeout(timer); if (view) { if (win.getBrowserViews().includes(view)) win.removeBrowserView(view); view.webContents.destroy(); view = null; } win.webContents.send('page', { home:true }); send(); }
+function layout() { if (!view || !win) return; const [w,h] = win.getContentSize(); const top = htmlFullscreen ? 0 : 78; view.setBounds({ x: 0, y: top, width: w, height: Math.max(0,h-top) }); }
+function exitHtmlFullscreen() { if (!htmlFullscreen || !win || win.isDestroyed()) return; htmlFullscreen = false; if (!wasWindowFullscreen) win.setFullScreen(false); layout(); }
+function home() { exitHtmlFullscreen(); settingsView = null; navigationId++; navigationGate.clear(); clearTimeout(timer); if (view) { if (win.getBrowserViews().includes(view)) win.removeBrowserView(view); view.webContents.destroy(); view = null; } win.webContents.send('page', { home:true }); send(); }
 function open(input) {
  const url = resolveInput(input); if (!url) return;
  if (!routeStatus.ready) {
@@ -95,6 +99,13 @@ function open(input) {
   view.webContents.on('did-navigate', (_, target) => { if (view && !win.isDestroyed()) { showPageError(''); record(target); } });
   view.webContents.on('did-navigate-in-page', (_, target, isMain) => { if (isMain) record(target); });
   const created = view;
+  view.webContents.on('enter-html-full-screen', () => {
+   if (view !== created || !win || win.isDestroyed()) return;
+   wasWindowFullscreen = win.isFullScreen(); htmlFullscreen = true;
+   if (!wasWindowFullscreen) win.setFullScreen(true);
+   layout();
+  });
+  view.webContents.on('leave-html-full-screen', () => { if (view === created) exitHtmlFullscreen(); });
   view.webContents.on('did-fail-load', (_, code, description, failedURL, isMainFrame) => {
    if (!isMainFrame || code === -3 || view !== created) return;
    const retryUrl = /^https?:/i.test(failedURL) ? failedURL : '';

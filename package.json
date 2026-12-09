@@ -1,6 +1,6 @@
 {
   "name": "family-browser",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "description": "A private, visual home for browsing",
   "main": "main.js",
   "scripts": {

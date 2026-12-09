@@ -66,3 +66,12 @@ dialog{width:min(500px,calc(100% - 32px));max-height:calc(100% - 48px);overflow:
 button:focus-visible{outline:2px solid #987ef0;outline-offset:2px}
 @media(max-width:800px){header{padding:10px 15px}main{padding:0 20px}.intro{padding:27px 0 22px}section{padding:18px}}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important;animation:none!important}}
+
+/* Compact browser chrome: keep more room for the page and video. */
+header{height:54px;padding:5px 12px;display:flex;align-items:center}
+.brand{display:none}
+.toolbar{width:100%;min-width:0}
+.toolbar button{flex-basis:38px;width:38px;height:38px;border-radius:50%}
+.toolbar-icon{width:20px;height:20px}#settings .toolbar-icon{width:20px;height:20px}
+#address-form{height:38px;border-radius:20px}#route-bar{height:24px}
+@media(max-width:800px){header{padding:5px 8px}}
