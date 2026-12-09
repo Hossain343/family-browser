@@ -5,7 +5,7 @@ const { resolveInput } = require('./navigation');
 const { NavigationGate } = require('./navigation-gate');
 const { testPaths } = require('./ip-test');
 const { describeLoadError } = require('./browser-errors');
-const navigationGate = new NavigationGate();
+
 const { spawn } = require('child_process');
 const readline = require('readline');
 // Disable connection paths Chromium could otherwise use outside its SOCKS proxy.
@@ -41,8 +41,8 @@ async function startRouter() {
  setRouteStatus({ready:true,message:`کارت انتخاب شد: ${info.adapter} · ${info.ip} · روتر ${info.gateway} (اتصال اینترنت هنوز بررسی نشده)`});
  child.once('exit',()=>{if(child === helper) setRouteStatus({ready:false,message:'اتصال روتر متوقف شد؛ مرور مسدود است.'});});
 }
-let win, view, timer, state, file, failedUrl = '';
-let navigationId = 0;
+let win, view, state, file;
+let tabs = [], activeTab, nextTabId = 1;
 let settingsView = null;
 let htmlFullscreen = false, wasWindowFullscreen = false;
 let startingRouter = false;
@@ -62,14 +62,14 @@ async function retryRouter() {
  try {
    await startRouter();
    startingRouter = false;
-   const pending = navigationGate.take();
-   if (pending) open(pending); else showPageError('');
+   for (const tab of tabs) { const pending = tab.gate.take(); if (pending) open(pending, tab); }
+   if (activeTab && !activeTab.error) showPageError('');
  } catch(err) {
    setRouteStatus({ready:false,message:'مسیر روتر آماده نشد: '+err.message});
-   if (navigationGate.pending) showPageError('اتصال روتر آماده نشد. پس از بررسی خطای بالا، روی تلاش دوباره بزنید.');
+   if (activeTab?.gate.pending) showPageError('اتصال روتر آماده نشد. پس از بررسی خطای بالا، روی تلاش دوباره بزنید.');
  } finally { startingRouter = false; }
 }
-function showPageError(message) { if (win && !win.isDestroyed()) win.webContents.send('page-error', message, !!failedUrl); }
+function showPageError(message, tab = activeTab) { if (!tab) return; tab.error = message; if (tab === activeTab && win && !win.isDestroyed()) win.webContents.send('page-error', message, !!tab.failedUrl); }
 const defaults = { pins: [], recent: [], settings: { screenshots: true } };
 function save() {
  const tmp = file + '.tmp';
@@ -77,54 +77,102 @@ function save() {
  catch (err) { console.error('Failed to save browser data:', err); try { fs.unlinkSync(tmp); } catch {} }
 }
 function send() { if (win && !win.isDestroyed()) win.webContents.send('state', state); }
-function layout() { if (!view || !win) return; const [w,h] = win.getContentSize(); const top = htmlFullscreen ? 0 : 78; view.setBounds({ x: 0, y: top, width: w, height: Math.max(0,h-top) }); }
+function layout() { if (!view || !win) return; const [w,h] = win.getContentSize(); const top = htmlFullscreen ? 0 : 112; view.setBounds({ x: 0, y: top, width: w, height: Math.max(0,h-top) }); }
 function exitHtmlFullscreen() { if (!htmlFullscreen || !win || win.isDestroyed()) return; htmlFullscreen = false; if (!wasWindowFullscreen) win.setFullScreen(false); layout(); }
-function home() { exitHtmlFullscreen(); settingsView = null; navigationId++; navigationGate.clear(); clearTimeout(timer); if (view) { if (win.getBrowserViews().includes(view)) win.removeBrowserView(view); view.webContents.destroy(); view = null; } win.webContents.send('page', { home:true }); send(); }
-function open(input) {
+function broadcastTabs() {
+ if (win && !win.isDestroyed()) win.webContents.send('tabs', tabs.map(t => ({id:t.id, title:t.title, active:t === activeTab})));
+}
+function syncPage() {
+ if (!activeTab || !win || win.isDestroyed()) return;
+ win.webContents.send('page', {home:!activeTab.view, url:activeTab.url});
+ win.webContents.send('page-error', activeTab.error, !!activeTab.failedUrl);
+ broadcastTabs();
+}
+function switchTab(tab) {
+ if (!tab || !tabs.includes(tab) || !win || win.isDestroyed()) return;
+ exitHtmlFullscreen();
+ if (view && win.getBrowserViews().includes(view)) win.removeBrowserView(view);
+ settingsView = null; activeTab = tab; view = tab.view;
+ if (view) {win.setBrowserView(view); layout();}
+ syncPage();
+}
+function installTabShortcuts(contents) {
+ contents.on('before-input-event', (event, input) => {
+  if (input.type !== 'keyDown' || !input.control || input.alt || input.meta) return;
+  const key = input.key.toLowerCase();
+  if (key === 't' && !input.shift) {event.preventDefault(); newTab();}
+  else if (key === 'w' && !input.shift) {event.preventDefault(); closeTab(activeTab);}
+  else if (key === 'tab' && tabs.length > 1) {event.preventDefault(); const i=tabs.indexOf(activeTab); switchTab(tabs[(i+(input.shift?-1:1)+tabs.length)%tabs.length]);}
+ });
+}
+function newTab() {
+ const tab = {id:nextTabId++, title:'زبانه جدید', url:'', view:null, error:'', failedUrl:'', timer:null, navigationId:0, gate:new NavigationGate()};
+ tabs.push(tab); switchTab(tab); return tab;
+}
+function closeTab(tab) {
+ if (!tab || !tabs.includes(tab)) return;
+ const wasActive = tab === activeTab, index = tabs.indexOf(tab);
+ if (wasActive) { exitHtmlFullscreen(); if (view && win.getBrowserViews().includes(view)) win.removeBrowserView(view); view = null; }
+ tab.gate.clear(); clearTimeout(tab.timer); tab.navigationId++;
+ if (tab.view && !tab.view.webContents.isDestroyed()) tab.view.webContents.destroy();
+ tabs.splice(index,1);
+ if (!tabs.length) newTab(); else if (wasActive) switchTab(tabs[Math.min(index,tabs.length-1)]); else broadcastTabs();
+}
+function home(tab = activeTab) {
+ if (!tab) return;
+ if (tab === activeTab) {exitHtmlFullscreen(); settingsView = null;}
+ tab.navigationId++; tab.gate.clear(); clearTimeout(tab.timer);
+ if (tab.view) { if (win.getBrowserViews().includes(tab.view)) win.removeBrowserView(tab.view); tab.view.webContents.destroy(); tab.view = null; }
+ tab.url = ''; tab.title = 'زبانه جدید';
+ if (tab === activeTab) {view = null; syncPage(); send();} else broadcastTabs();
+}
+function open(input, tab = activeTab) {
+ if (!tab || !tabs.includes(tab)) return;
  const url = resolveInput(input); if (!url) return;
  if (!routeStatus.ready) {
-  navigationGate.defer(input);
-  showPageError(startingRouter ? 'در حال آماده‌سازی مسیر روتر؛ جستجوی شما پس از آماده‌شدن به‌صورت خودکار باز می‌شود.' : 'اتصال روتر آماده نیست. روی «تلاش دوباره» بزنید؛ درخواست شما نگه داشته شده است.');
+  tab.gate.defer(input);
+  showPageError(startingRouter ? 'در حال آماده‌سازی مسیر روتر؛ جستجوی شما پس از آماده‌شدن به‌صورت خودکار باز می‌شود.' : 'اتصال روتر آماده نیست. روی «تلاش دوباره» بزنید؛ درخواست شما نگه داشته شده است.', tab);
   return;
  }
- navigationGate.clear();
- failedUrl = ''; clearTimeout(timer);
- const loadId = ++navigationId;
- showPageError('در حال باز کردن صفحه از مسیر روتر…');
- if (!view) {
-  view = new BrowserView({ webPreferences: { nodeIntegration:false, contextIsolation:true, sandbox:true, partition:'persist:browsing' } });
-  win.setBrowserView(view); layout();
-  view.webContents.setWindowOpenHandler(({url}) => { if (/^https?:/i.test(url)) open(url); return {action:'deny'}; });
-  view.webContents.on('will-navigate', (event, target) => { if (!/^https?:/i.test(target)) event.preventDefault(); });
-  view.webContents.on('did-navigate', (_, target) => { if (view && !win.isDestroyed()) { showPageError(''); record(target); } });
-  view.webContents.on('did-navigate-in-page', (_, target, isMain) => { if (isMain) record(target); });
-  const created = view;
-  view.webContents.on('enter-html-full-screen', () => {
+ tab.gate.clear(); tab.failedUrl = ''; clearTimeout(tab.timer);
+ const loadId = ++tab.navigationId;
+ showPageError('در حال باز کردن صفحه از مسیر روتر…', tab);
+ if (!tab.view) {
+  const created = tab.view = new BrowserView({ webPreferences: { nodeIntegration:false, contextIsolation:true, sandbox:true, partition:'persist:browsing' } });
+  if (tab === activeTab) {view = created; win.setBrowserView(view); layout();}
+  installTabShortcuts(created.webContents);
+  created.webContents.setWindowOpenHandler(({url}) => { if (/^https?:/i.test(url)) {const next = newTab(); open(url, next);} return {action:'deny'}; });
+  created.webContents.on('will-navigate', (event, target) => { if (!/^https?:/i.test(target)) event.preventDefault(); });
+  created.webContents.on('did-navigate', (_, target) => { if (tab.view === created && tabs.includes(tab)) { showPageError('',tab); record(target,tab); } });
+  created.webContents.on('did-navigate-in-page', (_, target, isMain) => { if (isMain && tab.view === created) record(target,tab); });
+  created.webContents.on('enter-html-full-screen', () => {
    if (view !== created || !win || win.isDestroyed()) return;
    wasWindowFullscreen = win.isFullScreen(); htmlFullscreen = true;
-   if (!wasWindowFullscreen) win.setFullScreen(true);
-   layout();
+   if (!wasWindowFullscreen) win.setFullScreen(true); layout();
   });
-  view.webContents.on('leave-html-full-screen', () => { if (view === created) exitHtmlFullscreen(); });
-  view.webContents.on('did-fail-load', (_, code, description, failedURL, isMainFrame) => {
-   if (!isMainFrame || code === -3 || view !== created) return;
+  created.webContents.on('leave-html-full-screen', () => { if (view === created) exitHtmlFullscreen(); });
+  created.webContents.on('did-fail-load', (_, code, description, failedURL, isMainFrame) => {
+   if (!isMainFrame || code === -3 || tab.view !== created || !tabs.includes(tab)) return;
    const retryUrl = /^https?:/i.test(failedURL) ? failedURL : '';
-   home(); failedUrl = retryUrl;
-   showPageError(describeLoadError(code, description));
+   home(tab); tab.failedUrl = retryUrl; showPageError(describeLoadError(code, description),tab);
   });
-  view.webContents.on('page-title-updated', (_, title) => { const item = state.recent.find(x => x.url === view?.webContents.getURL()); if (item) { item.title=title; save(); send(); } });
+  created.webContents.on('page-title-updated', (_, title) => {
+   if (!tabs.includes(tab) || tab.view !== created) return;
+   tab.title = title || 'زبانه'; broadcastTabs();
+   const item = state.recent.find(x => x.url === created.webContents.getURL()); if (item) { item.title=title; save(); send(); }
+  });
  }
- const loadingView = view;
- win.webContents.send('page', {home:false, url});
- loadingView.webContents.loadURL(url).catch(err=>{ if (err.code !== 'ERR_ABORTED' && view === loadingView && navigationId === loadId) { home(); failedUrl = url; showPageError(describeLoadError(err.errno, err.code)); } });
+ const loadingView = tab.view; tab.url = url; tab.title = new URL(url).hostname;
+ if (tab === activeTab) syncPage(); else broadcastTabs();
+ loadingView.webContents.loadURL(url).catch(err=>{ if (err.code !== 'ERR_ABORTED' && tab.view === loadingView && tab.navigationId === loadId && tabs.includes(tab)) { home(tab); tab.failedUrl = url; showPageError(describeLoadError(err.errno, err.code),tab); } });
 }
-function record(url) {
+function record(url, tab) {
  if (!/^https?:/i.test(url)) return;
  const previous = state.recent.find(x=>x.url===url) || state.pins.find(x=>x.url===url);
  state.recent = [{url, title: previous?.title || new URL(url).hostname, image:previous?.image || ''}, ...state.recent.filter(x=>x.url!==url)].slice(0,20);
- save(); send(); win.webContents.send('page', {home:false,url}); clearTimeout(timer);
- const current = view;
- timer = setTimeout(async()=> { if (!state.settings.screenshots || view !== current || current.webContents.getURL() !== url) return; try { const img = await current.webContents.capturePage(); if (view !== current || current.webContents.getURL() !== url) return; const data=img.resize({width:480}).toDataURL(); for (const list of [state.recent,state.pins]) { const item=list.find(x=>x.url===url); if(item) item.image=data; } save(); send(); } catch {} },30000);
+ tab.url = url; save(); send(); if (tab === activeTab) syncPage(); clearTimeout(tab.timer);
+ const current = tab.view;
+ tab.timer = setTimeout(async()=> { if (!state.settings.screenshots || tab.view !== current || tab !== activeTab || current.webContents.getURL() !== url) return; try { const img = await current.webContents.capturePage(); if (tab.view !== current || tab !== activeTab || current.webContents.getURL() !== url) return; const data=img.resize({width:480}).toDataURL(); for (const list of [state.recent,state.pins]) { const item=list.find(x=>x.url===url); if(item) item.image=data; } save(); send(); } catch {} },30000);
 }
 const hasInstanceLock = typeof app.requestSingleInstanceLock !== 'function' || app.requestSingleInstanceLock();
 if (!hasInstanceLock) app.quit();
@@ -132,8 +180,14 @@ else {
 app.whenReady().then(async ()=> {
  file=path.join(app.getPath('userData'),'browser.json'); try { state=JSON.parse(fs.readFileSync(file,'utf8')); } catch { state=structuredClone(defaults); }
  win=new BrowserWindow({autoHideMenuBar:true,width:1320,height:900,minWidth:760,minHeight:560,backgroundColor:'#f7f8fc',webPreferences:{preload:path.join(__dirname,'preload.js'),contextIsolation:true,nodeIntegration:false,sandbox:true}});
- win.loadFile(path.join(__dirname,'index.html')); win.on('resize',layout); win.on('closed',()=>{clearTimeout(timer); win=null;});
+ win.loadFile(path.join(__dirname,'index.html')); win.on('resize',layout); win.on('closed',()=>{for (const tab of tabs) clearTimeout(tab.timer); win=null;});
+ installTabShortcuts(win.webContents);
+ newTab();
  ipcMain.handle('get-state',()=>state);
+ ipcMain.handle('get-tabs',()=>tabs.map(t=>({id:t.id,title:t.title,active:t===activeTab})));
+ ipcMain.on('new-tab',()=>newTab());
+ ipcMain.on('switch-tab',(_,id)=>switchTab(tabs.find(t=>t.id===id)));
+ ipcMain.on('close-tab',(_,id)=>closeTab(tabs.find(t=>t.id===id))); 
  ipcMain.handle('get-route-status',()=>routeStatus);
  ipcMain.handle('show-settings', event => {
   if (!win || event.sender !== win.webContents) throw new Error('unauthorized');
@@ -157,12 +211,12 @@ app.whenReady().then(async ()=> {
  });
  retryRouter();
  ipcMain.on('retry-router',()=>retryRouter());
- ipcMain.on('retry-page',()=>{if(failedUrl) open(failedUrl)});
+ ipcMain.on('retry-page',()=>{if(activeTab?.failedUrl) open(activeTab.failedUrl)});
  ipcMain.on('open',(_,value)=>{if(typeof value==='string') open(value)});
- ipcMain.on('home',()=>{failedUrl=''; home(); showPageError('');});
+ ipcMain.on('home',()=>{activeTab.failedUrl=''; home(); showPageError('');});
  ipcMain.on('back',()=>{if(view?.webContents.canGoBack()) view.webContents.goBack()});
  ipcMain.on('forward',()=>{if(view?.webContents.canGoForward()) view.webContents.goForward()});
- ipcMain.on('reload',()=>{ if(view) view.webContents.reload(); else if(failedUrl) open(failedUrl); });
+ ipcMain.on('reload',()=>{ if(view) view.webContents.reload(); else if(activeTab?.failedUrl) open(activeTab.failedUrl); });
  ipcMain.on('pin',(_,url)=>{const item=state.recent.find(x=>x.url===url); if(item && !state.pins.some(x=>x.url===url)) state.pins.push({...item}); save(); send();});
  ipcMain.on('remove',(_,kind,url)=>{if(['pins','recent'].includes(kind)){state[kind]=state[kind].filter(x=>x.url!==url); save(); send();}});
  ipcMain.on('rename',(_,url,title)=>{const item=state.pins.find(x=>x.url===url); if(item && typeof title==='string' && title.trim()){item.title=title.trim().slice(0,100);save();send();}});

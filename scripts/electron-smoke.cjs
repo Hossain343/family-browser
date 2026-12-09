@@ -4,6 +4,7 @@ const path = require('path');
 let win;
 const messages = [];
 async function run() {
+  ipcMain.handle('get-tabs', () => [{id:1,title:'زبانه جدید',active:true}]);
   ipcMain.handle('get-state', () => ({pins: [], recent: [], settings: {screenshots: true}}));
   ipcMain.handle('get-route-status', () => ({ready: false, message: 'test'}));
   ipcMain.handle('show-settings', () => {});

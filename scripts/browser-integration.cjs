@@ -55,12 +55,24 @@ async function waitFor(fn, label) {
  await waitFor(async()=> {try {return (await view.webContents.executeJavaScript('document.body && document.body.innerText')).includes('ROUTED PAGE CONTENT');} catch {return false;}}, 'page content');
  if (observedHost !== 'example.test' || !observedPath.startsWith('GET /hello ')) throw Error(`Wrong proxy request: ${observedHost} ${observedPath}`);
  const bar = await window.webContents.executeJavaScript('document.querySelector("#address-form").getBoundingClientRect().height > 0');
- if (!bar || view.getBounds().y !== 78) throw Error('Toolbar not visible above site');
+ if (!bar || view.getBounds().y !== 112) throw Error('Toolbar not visible above site');
  // Simulate the site's Fullscreen API with a user gesture, then exit it.
  await view.webContents.executeJavaScript(`document.documentElement.requestFullscreen()`, true);
  await waitFor(()=>window.isFullScreen() && view.getBounds().y === 0,'video fullscreen');
  await view.webContents.executeJavaScript(`document.exitFullscreen()`);
- await waitFor(()=>!window.isFullScreen() && view.getBounds().y === 78,'exit fullscreen');
+ await waitFor(()=>!window.isFullScreen() && view.getBounds().y === 112,'exit fullscreen');
+ // A second tab gets its own live BrowserView; switching preserves the first page.
+ await window.webContents.executeJavaScript(`document.querySelector('#new-tab').click()`);
+ await waitFor(async()=>await window.webContents.executeJavaScript(`document.querySelectorAll('.tab').length===2`),'new tab');
+ if (window.getBrowserViews().length !== 0) throw Error('New tab should start on the home page');
+ await window.webContents.executeJavaScript(`document.querySelector('#search').value='http://second.test/two'; document.querySelector('#search-form').requestSubmit()`);
+ const second = await waitFor(()=>window.getBrowserViews()[0], 'second view');
+ await waitFor(async()=>{try{return (await second.webContents.executeJavaScript('document.body.innerText')).includes('ROUTED PAGE CONTENT')}catch{return false}},'second page');
+ await window.webContents.executeJavaScript(`document.querySelectorAll('.tab-select')[0].click()`);
+ await waitFor(()=>window.getBrowserViews()[0]===view,'first tab restored');
+ if (!(await view.webContents.executeJavaScript('document.body.innerText')).includes('ROUTED PAGE CONTENT')) throw Error('First tab lost its page');
+ await window.webContents.executeJavaScript(`document.querySelectorAll('.tab-close')[1].click()`);
+ await waitFor(async()=>await window.webContents.executeJavaScript(`document.querySelectorAll('.tab').length===1`),'second tab closed');
  await window.webContents.executeJavaScript(`document.querySelector('#settings').click()`);
  await waitFor(async()=>window.webContents.executeJavaScript(`document.querySelector('#dialog').open`),'settings opened');
  if (window.getBrowserViews().length !== 0) throw Error('Page view obscures settings');
